@@ -1,0 +1,84 @@
+# Billcraft
+
+Modular, adapter-ready **Inventory, Categories, Quote-to-Bill & Payment-Tracking** toolkit built for **Cloudflare Workers + D1** and framework-agnostic **Web Components**.
+
+## Packages (`@guna-yes/*` on GitHub Packages)
+
+- `@guna-yes/billcraft-core` — Pure TypeScript types, Zod schemas, decimal math, state guards, and `BillcraftRepository`.
+- `@guna-yes/billcraft-backend` — Runtime-agnostic Hono router and service layer.
+- `@guna-yes/billcraft-adapter-d1` — Cloudflare D1 repository and SQL migrations (`migrations/`).
+- `@guna-yes/billcraft-ui` — Lit Web Components (`<billcraft-app>`, `<billcraft-public-view>`), `BillcraftClient` SDK (`@guna-yes/billcraft-ui/client`), and client-side PDF/UPI QR generator.
+- `apps/worker-api` (`@guna-yes/billcraft-worker-api`) — Standalone Cloudflare Worker entrypoint.
+
+## Installing from GitHub Packages (in 3rd-Party Projects)
+
+Add `.npmrc` to the consumer project:
+```ini
+@guna-yes:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+```
+
+Then install what you need:
+```bash
+# Frontend UI only
+npm install @guna-yes/billcraft-ui
+
+# Or custom Cloudflare Worker backend
+npm install @guna-yes/billcraft-backend @guna-yes/billcraft-adapter-d1
+```
+
+### 1. Frontend UI (`@guna-yes/billcraft-ui`)
+```ts
+import '@guna-yes/billcraft-ui';
+```
+```html
+<billcraft-app
+  api-url="https://billcraft-api-client.workers.dev"
+  api-key="YOUR_API_KEY"
+></billcraft-app>
+```
+
+### 2. Custom Cloudflare Worker (`@guna-yes/billcraft-backend` + `@guna-yes/billcraft-adapter-d1`)
+No DB credentials are stored in Billcraft packages. The host Worker passes its `env.DB` D1 binding at runtime:
+```ts
+import { Hono } from 'hono';
+import { D1BillcraftRepository } from '@guna-yes/billcraft-adapter-d1';
+import { createBillcraftApp } from '@guna-yes/billcraft-backend';
+
+type Env = { DB: D1Database };
+
+const app = new Hono<{ Bindings: Env }>();
+app.route(
+  '/billcraft',
+  createBillcraftApp<{ Bindings: Env }>((c) => new D1BillcraftRepository(c.env.DB)),
+);
+
+export default app;
+```
+
+## Publishing & Packing
+
+- **GitHub Actions (recommended):** Push a version tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) or run the **Publish Packages to GitHub Packages** workflow manually.
+- **Manual publish:** Authenticate with `NODE_AUTH_TOKEN=<github-pat-with-write:packages>` and run `npm run publish:gh`.
+- **Local tarballs:** Run `npm run pack:all` to output `.tgz` files into `./dist-tarballs/`.
+
+## Production Cloudflare Setup
+
+### Single Production Instance (`apps/worker-api`)
+1. Authenticate with Cloudflare: `npx wrangler login`
+2. Create the D1 database: `npx wrangler d1 create billcraft-prod`
+3. Put the returned `database_id` into `apps/worker-api/wrangler.jsonc` under `env.production.d1_databases[0].database_id`.
+4. Apply migrations: `npm run db:migrate:remote -w @guna-yes/billcraft-worker-api`
+5. Set the admin API key secret: `npm run secret:api-key -w @guna-yes/billcraft-worker-api`
+6. Deploy: `npm run deploy:prod -w @guna-yes/billcraft-worker-api`
+
+### Per-Client Provisioning CLI (Phase 5)
+Generate an isolated `instances/<slug>/wrangler.jsonc` + `.env.client` (and optionally create the D1 DB, migrate, set `API_KEY`, and deploy):
+
+```bash
+# Dry run (generates config files only)
+npm run provision -- --name acme-furniture --dry-run
+
+# Full provisioning + deploy to Cloudflare
+npm run provision -- --name acme-furniture --deploy
+```

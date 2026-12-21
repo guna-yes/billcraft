@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Billcraft Local Preview</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: Inter, system-ui, sans-serif;
+        background: #f1f5f9;
+      }
+      .dev-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        padding: 10px 16px;
+        background: #0f172a;
+        color: #f8fafc;
+        font-size: 13px;
+      }
+      .dev-bar input,
+      .dev-bar select {
+        padding: 5px 8px;
+        border-radius: 6px;
+        border: 1px solid #334155;
+        background: #1e293b;
+        color: #fff;
+      }
+      .dev-bar button {
+        padding: 6px 12px;
+        border-radius: 6px;
+        border: none;
+        background: #2563eb;
+        color: #fff;
+        cursor: pointer;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="dev-bar">
+      <strong>Billcraft Preview</strong>
+      <label>
+        API URL:
+        <input id="apiUrl" value="http://localhost:8787" size="24" />
+      </label>
+      <label>
+        API Key (optional):
+        <input id="apiKey" placeholder="Bearer token" size="16" />
+      </label>
+      <label>
+        Mode:
+        <select id="mode">
+          <option value="admin">Admin (&lt;billcraft-app&gt;)</option>
+          <option value="public-quote">Public Quote</option>
+          <option value="public-bill">Public Bill</option>
+        </select>
+      </label>
+      <label id="tokenWrap" style="display: none">
+        Share Token:
+        <input id="shareToken" placeholder="Paste shareToken" size="28" />
+      </label>
+      <button id="applyBtn">Connect</button>
+    </div>
+
+    <div id="mount"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

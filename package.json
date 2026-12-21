@@ -1,0 +1,22 @@
+{
+  "name": "billcraft",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @guna-yes/billcraft-core && npm run build -w @guna-yes/billcraft-adapter-d1 && npm run build -w @guna-yes/billcraft-backend && npm run build -w @guna-yes/billcraft-ui",
+    "pack:all": "npm run build && mkdir -p dist-tarballs && npm pack -w @guna-yes/billcraft-core -w @guna-yes/billcraft-adapter-d1 -w @guna-yes/billcraft-backend -w @guna-yes/billcraft-ui --pack-destination ./dist-tarballs",
+    "publish:gh": "npm run build && npm publish -w @guna-yes/billcraft-core -w @guna-yes/billcraft-adapter-d1 -w @guna-yes/billcraft-backend -w @guna-yes/billcraft-ui",
+    "provision": "node scripts/provision-instance.mjs",
+    "test": "vitest run",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

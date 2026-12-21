@@ -1,0 +1,26 @@
+{
+  "name": "@guna-yes/billcraft-worker-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "deploy:prod": "wrangler deploy --env production",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "types": "wrangler types",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote --env production",
+    "secret:api-key": "wrangler secret put API_KEY --env production"
+  },
+  "dependencies": {
+    "@guna-yes/billcraft-adapter-d1": "^0.1.0",
+    "@guna-yes/billcraft-backend": "^0.1.0",
+    "@guna-yes/billcraft-core": "^0.1.0",
+    "hono": "^4.6.16"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250129.0",
+    "wrangler": "^3.108.0"
+  }
+}
