@@ -23,6 +23,7 @@ jobs:
           registry-url: 'https://npm.pkg.github.com'
 
       - run: npm ci
+      - run: npm run build
       - run: npm run typecheck
       - run: npm test
       - run: npm run publish:gh
