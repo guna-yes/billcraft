@@ -143,11 +143,11 @@ Editable by admin while `status = 'draft'`. Locked on finalization (`bill_number
 | Column | Type | Constraints | Definition |
 | :--- | :--- | :--- | :--- |
 | `id` | `TEXT` | `PRIMARY KEY` | UUID/ULID identifier. |
-| `bill_number` | `TEXT` | `UNIQUE` | `NULL` while `draft`; assigned sequentially (`INV-0001`) on finalize. |
+| `bill_number` | `TEXT` | `UNIQUE` | `NULL` while `draft`; assigned sequentially (`INV-0001`) inside the finalize batch, without gaps. |
 | `source_quote_id` | `TEXT` | `REFERENCES quotes(id)` | Source quote if converted from a quote. |
 | `customer_id` | `TEXT` | `REFERENCES customers(id)` | Optional link to `customers`. |
 | `customer_snapshot_json` | `TEXT` | `NOT NULL` | Snapshotted `{ name, phone, email, taxId, address }`. |
-| `status` | `TEXT` | `NOT NULL DEFAULT 'draft'` | `'draft' \| 'finalized' \| 'partially_paid' \| 'paid' \| 'void'`. |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'draft'` | `'draft' \| 'finalized' \| 'partially_paid' \| 'paid' \| 'void'` (`void` is shown as "Discarded"). |
 | `discount_amount` | `REAL` | `NOT NULL DEFAULT 0` | Total document-level discount amount (sum of `discounts_json` or manual override). |
 | `discounts_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | JSON array of discount rows: `[{ id, label, type: 'flat' \| 'percent', value, amount }]`. |
 | `subtotal` | `REAL` | `NOT NULL DEFAULT 0` | Sum of line items before tax/discount. |

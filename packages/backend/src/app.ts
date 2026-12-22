@@ -348,8 +348,9 @@ export function createBillcraftApp<
   });
 
   app.post('/public/quotes/:token/accept', async (c) => {
-    const quote = await getRepo(c).acceptQuoteByToken(c.req.param('token'));
-    return c.json(quote);
+    const { lowStockWarnings: _hiddenStock, ...publicQuote } =
+      await getRepo(c).acceptQuoteByToken(c.req.param('token'));
+    return c.json(publicQuote);
   });
 
   app.get('/public/bills/:token', async (c) => {
@@ -363,7 +364,9 @@ export function createBillcraftApp<
     }
 
     const upiUri =
-      config.upiId && bill.paymentBreakdown.balanceDue > 0
+      config.upiId &&
+      bill.status !== 'void' &&
+      bill.paymentBreakdown.balanceDue > 0
         ? buildUpiUri({
             upiId: config.upiId,
             payeeName: config.upiPayeeName || config.businessName,

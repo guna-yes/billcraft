@@ -10,6 +10,7 @@ import {
   generateDocumentPdf,
   generateUpiQrDataUrl,
 } from '../pdf/document-pdf.js';
+import { statusLabel } from './status-label.js';
 import { billcraftStyles } from './styles.js';
 
 @customElement('billcraft-public-view')
@@ -182,7 +183,7 @@ export class BillcraftPublicView extends LitElement {
             <div style=${template === 'compact' ? 'margin-top:8px' : 'text-align:right'}>
               <div><strong>${this.kind === 'quote' ? 'QUOTATION' : 'INVOICE'}</strong></div>
               <div>${docNum}</div>
-              <div><span class="badge ${doc.status}">${doc.status}</span></div>
+              <div><span class="badge ${doc.status}">${statusLabel(doc.status)}</span></div>
             </div>
           </div>
         </div>

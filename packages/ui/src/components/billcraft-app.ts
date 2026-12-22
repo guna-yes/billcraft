@@ -12,7 +12,7 @@ import {
   type DashboardSummary,
   type DiscountType,
   type DocumentLayoutTemplate,
-  type DocumentLineItemInput,
+  type CustomerSnapshot,
   type InventoryConfig,
   type Item,
   type PaymentMethod,
@@ -26,21 +26,19 @@ import {
   type PublicBusinessInfo,
 } from '../client/billcraft-client.js';
 import { emitPdfOrDownload, generateDocumentPdf } from '../pdf/document-pdf.js';
+import {
+  buildCustomerSnapshot,
+  lineFromCatalogItem,
+  linesFromDocument,
+  linesToInput,
+  type EditableLine,
+} from './editor-state.js';
 import { getPaginationInfo } from './pagination.js';
+import { statusLabel } from './status-label.js';
 import { renderMonthlyBarChart, renderPieChart } from './dashboard-charts.js';
 import { billcraftStyles } from './styles.js';
 
 type TabKey = 'dashboard' | 'quotes' | 'bills' | 'catalog' | 'customers' | 'settings';
-
-interface EditableLine {
-  categoryId?: string;
-  itemId: string | null;
-  name: string;
-  unit: string;
-  qty: number;
-  unitPrice: number;
-  taxRate: number;
-}
 
 @customElement('billcraft-app')
 export class BillcraftApp extends LitElement {
@@ -102,6 +100,7 @@ export class BillcraftApp extends LitElement {
   @state() private formCustomerId = '';
   @state() private formCustomerName = '';
   @state() private formCustomerPhone = '';
+  @state() private formCustomerBase: CustomerSnapshot | null = null;
   @state() private formDiscounts: Array<{
     label: string;
     type: DiscountType;
@@ -331,6 +330,7 @@ export class BillcraftApp extends LitElement {
     this.formCustomerId = '';
     this.formCustomerName = '';
     this.formCustomerPhone = '';
+    this.formCustomerBase = null;
     this.formDiscounts = [];
     this.formNotes = '';
     this.formLines = [
@@ -344,6 +344,7 @@ export class BillcraftApp extends LitElement {
     this.formCustomerId = q.customerId ?? '';
     this.formCustomerName = q.customerSnapshot.name;
     this.formCustomerPhone = q.customerSnapshot.phone ?? '';
+    this.formCustomerBase = q.customerSnapshot;
     this.formDiscounts =
       q.discounts.length > 0
         ? q.discounts.map((d) => ({ label: d.label, type: d.type, value: d.value }))
@@ -351,14 +352,7 @@ export class BillcraftApp extends LitElement {
           ? [{ label: 'Discount', type: 'flat', value: q.discountAmount }]
           : [];
     this.formNotes = q.notes;
-    this.formLines = q.items.map((l) => ({
-      itemId: l.itemId,
-      name: l.name,
-      unit: l.unit,
-      qty: l.qty,
-      unitPrice: l.unitPrice,
-      taxRate: l.taxRate,
-    }));
+    this.formLines = linesFromDocument(q.items);
   }
 
   private startEditBill(b: BillWithDetails) {
@@ -367,6 +361,7 @@ export class BillcraftApp extends LitElement {
     this.formCustomerId = b.customerId ?? '';
     this.formCustomerName = b.customerSnapshot.name;
     this.formCustomerPhone = b.customerSnapshot.phone ?? '';
+    this.formCustomerBase = b.customerSnapshot;
     this.formDiscounts =
       b.discounts.length > 0
         ? b.discounts.map((d) => ({ label: d.label, type: d.type, value: d.value }))
@@ -374,14 +369,7 @@ export class BillcraftApp extends LitElement {
           ? [{ label: 'Discount', type: 'flat', value: b.discountAmount }]
           : [];
     this.formNotes = b.notes;
-    this.formLines = b.items.map((l) => ({
-      itemId: l.itemId,
-      name: l.name,
-      unit: l.unit,
-      qty: l.qty,
-      unitPrice: l.unitPrice,
-      taxRate: l.taxRate,
-    }));
+    this.formLines = linesFromDocument(b.items);
   }
 
   private onSelectCustomer(customerId: string) {
@@ -391,21 +379,21 @@ export class BillcraftApp extends LitElement {
       this.formCustomerName = cust.name;
       this.formCustomerPhone = cust.phone;
     }
+    // Details of the previously selected customer must not follow a new one
+    this.formCustomerBase = cust
+      ? {
+          name: cust.name,
+          ...(cust.email ? { email: cust.email } : {}),
+          ...(cust.address ? { address: cust.address } : {}),
+        }
+      : null;
   }
 
   private onPickCatalogItem(index: number, itemId: string) {
     const item = this.items.find((i) => i.id === itemId);
     const next = [...this.formLines];
     if (item) {
-      next[index] = {
-        ...next[index]!,
-        categoryId: item.categoryId ?? '',
-        itemId: item.id,
-        name: item.name,
-        unit: item.unit,
-        unitPrice: item.sellPrice,
-        taxRate: item.taxRate,
-      };
+      next[index] = lineFromCatalogItem(next[index]!, item);
     } else {
       next[index] = { ...next[index]!, itemId: null };
     }
@@ -425,17 +413,7 @@ export class BillcraftApp extends LitElement {
       this.error = 'Customer name is required';
       return;
     }
-    const items: DocumentLineItemInput[] = this.formLines
-      .filter((l) => l.name.trim())
-      .map((l, idx) => ({
-        itemId: l.itemId,
-        sortOrder: idx,
-        name: l.name.trim(),
-        unit: l.unit || 'pcs',
-        qty: Number(l.qty) || 1,
-        unitPrice: Number(l.unitPrice) || 0,
-        taxRate: Number(l.taxRate) || 0,
-      }));
+    const items = linesToInput(this.formLines);
     if (items.length === 0) {
       this.error = 'At least one line item is required';
       return;
@@ -451,10 +429,11 @@ export class BillcraftApp extends LitElement {
 
     const payload = {
       customerId: this.formCustomerId || null,
-      customerSnapshot: {
-        name: this.formCustomerName.trim(),
-        phone: this.formCustomerPhone.trim() || undefined,
-      },
+      customerSnapshot: buildCustomerSnapshot(
+        this.formCustomerBase,
+        this.formCustomerName,
+        this.formCustomerPhone,
+      ),
       discountAmount: discounts.length === 0 ? 0 : undefined,
       discounts,
       notes: this.formNotes,
@@ -598,11 +577,27 @@ export class BillcraftApp extends LitElement {
     }
   }
 
-  private async voidSelectedBill() {
-    if (!this.selectedBill) return;
+  private async discardSelectedBill() {
+    const bill = this.selectedBill;
+    if (!bill) return;
+    const { billPaid, tokenPaid } = bill.paymentBreakdown;
+    const cur = this.config?.currency ?? 'INR';
+    const message = [
+      `Discard bill ${bill.billNumber}? This cannot be undone.`,
+      'The bill number stays on record and any stock is returned.',
+      bill.sourceQuoteId
+        ? `The quote is reopened${tokenPaid > 0 ? ` with its ${cur} ${tokenPaid.toFixed(2)} advance` : ''}.`
+        : '',
+      billPaid > 0
+        ? `${cur} ${billPaid.toFixed(2)} was paid on this bill. Refund it to the customer yourself.`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    if (!window.confirm(message)) return;
     try {
-      this.selectedBill = await this.getClient().voidBill(this.selectedBill.id);
-      this.notice = 'Bill voided';
+      this.selectedBill = await this.getClient().voidBill(bill.id);
+      this.notice = 'Bill discarded';
       await this.refreshAll();
     } catch (e) {
       this.error = e instanceof Error ? e.message : 'Failed to void bill';
@@ -1228,7 +1223,7 @@ export class BillcraftApp extends LitElement {
                   <tr>
                     <td><strong>${q.quoteNumber}</strong></td>
                     <td>${q.customerSnapshot.name}</td>
-                    <td><span class="badge ${q.status}">${q.status}</span></td>
+                    <td><span class="badge ${q.status}">${statusLabel(q.status)}</span></td>
                     <td class="num">${cur} ${q.totalAmount.toFixed(2)}</td>
                     <td class="num">
                       <button
@@ -1283,7 +1278,7 @@ export class BillcraftApp extends LitElement {
                   <tr>
                     <td><strong>${b.billNumber ?? 'DRAFT'}</strong></td>
                     <td>${b.customerSnapshot.name}</td>
-                    <td><span class="badge ${b.status}">${b.status}</span></td>
+                    <td><span class="badge ${b.status}">${statusLabel(b.status)}</span></td>
                     <td class="num">${cur} ${b.totalAmount.toFixed(2)}</td>
                     <td class="num">
                       <button
@@ -1547,6 +1542,19 @@ export class BillcraftApp extends LitElement {
     `;
   }
 
+  /** Show customer details that are saved with the document but not editable here. */
+  private renderSavedCustomerDetails() {
+    const base = this.formCustomerBase;
+    const details = [base?.address, base?.email, base?.taxId].filter(Boolean);
+    if (details.length === 0) return '';
+    return html`<div class="row muted" style="margin-bottom:12px">
+      <span>Also saved with this customer: ${details.join(' • ')}</span>
+      <button type="button" @click=${() => (this.formCustomerBase = null)}>
+        Remove
+      </button>
+    </div>`;
+  }
+
   private renderEditor() {
     const cur = this.config?.currency ?? 'INR';
     const taxMode = this.config?.taxMode ?? 'flat';
@@ -1610,6 +1618,8 @@ export class BillcraftApp extends LitElement {
             />
           </label>
         </div>
+
+        ${this.renderSavedCustomerDetails()}
 
         <div class="editor-lines">
           ${this.formLines.map((line, idx) => {
@@ -1911,7 +1921,7 @@ export class BillcraftApp extends LitElement {
             <div>
               <h3>
                 ${q.quoteNumber}
-                <span class="badge ${q.status}">${q.status}</span>
+                <span class="badge ${q.status}">${statusLabel(q.status)}</span>
               </h3>
               <div class="muted">
                 ${q.customerSnapshot.name} ${q.customerSnapshot.phone ?? ''}
@@ -2143,7 +2153,7 @@ export class BillcraftApp extends LitElement {
                 <tr>
                   <td data-label="Number"><strong>${q.quoteNumber}</strong></td>
                   <td data-label="Customer">${q.customerSnapshot.name}</td>
-                  <td data-label="Status"><span class="badge ${q.status}">${q.status}</span></td>
+                  <td data-label="Status"><span class="badge ${q.status}">${statusLabel(q.status)}</span></td>
                   <td class="num" data-label="Total">${cur} ${q.totalAmount.toFixed(2)}</td>
                   <td class="num" data-label="Actions">
                     <div class="btn-group">
@@ -2206,7 +2216,7 @@ export class BillcraftApp extends LitElement {
             <div>
               <h3>
                 ${b.billNumber ?? 'DRAFT BILL'}
-                <span class="badge ${b.status}">${b.status}</span>
+                <span class="badge ${b.status}">${statusLabel(b.status)}</span>
               </h3>
               <div class="muted">${b.customerSnapshot.name}</div>
             </div>
@@ -2229,8 +2239,8 @@ export class BillcraftApp extends LitElement {
               ${b.status === 'finalized' ||
               b.status === 'partially_paid' ||
               b.status === 'paid'
-                ? html`<button class="danger" @click=${this.voidSelectedBill}>
-                    Void
+                ? html`<button class="danger" @click=${this.discardSelectedBill}>
+                    Discard
                   </button>`
                 : ''}
             </div>
@@ -2419,7 +2429,7 @@ export class BillcraftApp extends LitElement {
               <option value="finalized">Finalized</option>
               <option value="partially_paid">Partially Paid</option>
               <option value="paid">Paid</option>
-              <option value="void">Void</option>
+              <option value="void">Discarded</option>
             </select>
           </label>
           <label class="field">
@@ -2464,7 +2474,7 @@ export class BillcraftApp extends LitElement {
                 <tr>
                   <td data-label="Number"><strong>${b.billNumber ?? 'DRAFT'}</strong></td>
                   <td data-label="Customer">${b.customerSnapshot.name}</td>
-                  <td data-label="Status"><span class="badge ${b.status}">${b.status}</span></td>
+                  <td data-label="Status"><span class="badge ${b.status}">${statusLabel(b.status)}</span></td>
                   <td class="num" data-label="Total">${cur} ${b.totalAmount.toFixed(2)}</td>
                   <td class="num" data-label="Actions">
                     <button @click=${() => this.openBill(b.id)}>Open</button>

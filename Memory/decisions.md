@@ -35,6 +35,11 @@
      - Quotes show UPI QR code + bank details + shareable link (`GET /public/quotes/:token`) with customer **Accept Quote** action and 1-click **Clone Quote**.
      - **Token / Advance Payments** recorded against Quotes in the unified `payments` table (`amount` mandatory; `payment_method`, `transaction_ref`, `notes` optional) and carried over on Quote → Bill conversion.
      - **Bill Finalization** requires `paid_amount` (mandatory) + optional `payment_method`, `transaction_ref`, `notes`. **Partial payments are allowed** (`total_paid > 0`), with `balance_due` tracked.
+     - **Payments never exceed the total:** token payments, bill payments, and finalize return `422 OVERPAYMENT` above the balance (paying exactly the total is allowed). A quote or draft bill total cannot be edited below what is already paid.
+     - **Bill numbers are gap-free:** `bill_number` is assigned inside the finalize batch, so a failed or repeated finalize uses no number. Quote numbers may have gaps.
+     - **Discard (API/DB value `void`):** the UI says "Discard" and asks for confirmation. The bill keeps its number, stock is returned, the source quote reopens as `accepted` with its token payments, and direct bill payments stay on the discarded bill (refund manually).
+     - **Clone Quote** is issued today and keeps the original validity period. A date-only `valid_until` is valid through the end of that day.
+     - **Customer GSTIN is not collected in the UI** (GSTIN is a business-level setting). Existing snapshot details (`address`, `email`, `taxId`), line descriptions, and custom attributes are preserved on edit.
      - **Final Bill Breakdown** returns chronological `payments` showing when and how much token/bill amount was paid (including dates).
 6. **Layouts, PDF & Dashboard Summary:**
    - **3 Selectable Templates (`classic`, `modern`, `compact`):** Configurable independently for Quotes & Bills in Settings with `accentColor`, client-side resized Business Icon (`logo_url`), optional Owner Name & Digital Signature (`owner_name`, `owner_signature_url`), section toggles, and live **Show Preview** modal + Sample PDF download.

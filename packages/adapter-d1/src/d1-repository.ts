@@ -88,6 +88,58 @@ function chunkArray<T>(items: T[], size = D1_MAX_BIND_PARAMS): T[][] {
   return chunks;
 }
 
+/** Round stock quantities to 6 decimals so fractional units (kg, sqft) stay exact. */
+function roundQty(value: number): number {
+  return Math.round(value * 1e6) / 1e6;
+}
+
+/** Shift a quote's expiry so a clone issued now keeps the original validity period. */
+function shiftValidUntil(
+  issuedAt: string,
+  validUntil: string | null,
+  now: string,
+): string | null {
+  if (!validUntil) return null;
+  const day = (value: string) => Date.parse(value.slice(0, 10));
+  const period = day(validUntil) - day(issuedAt);
+  if (!Number.isFinite(period) || period < 0) return null;
+  return new Date(day(now) + period).toISOString().slice(0, 10);
+}
+
+/** Reject lowering a document total below what the customer has already paid. */
+function assertTotalCoversPayments(
+  newTotal: number,
+  currentTotal: number,
+  totalPaid: number,
+): void {
+  if (newTotal < currentTotal && newTotal < totalPaid) {
+    throw new BillcraftError(
+      'OVERPAYMENT',
+      `Total cannot be less than the ${totalPaid.toFixed(2)} already paid`,
+      422,
+    );
+  }
+}
+
+/** Run a write, turning a UNIQUE violation on `column` into a 409. */
+async function withUniqueCheck<T>(
+  column: string,
+  message: string,
+  write: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await write();
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      err.message.includes(`UNIQUE constraint failed: ${column}`)
+    ) {
+      throw new BillcraftError('CONFLICT', message, 409);
+    }
+    throw err;
+  }
+}
+
 function normalizeEndDate(value: string): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T23:59:59.999Z` : value;
 }
@@ -370,7 +422,9 @@ export class D1BillcraftRepository implements BillcraftRepository {
       );
     }
 
-    await this.db.batch(stmts);
+    await withUniqueCheck('items.code', 'Item code is already in use', () =>
+      this.db.batch(stmts),
+    );
     const created = await this.getItem(id);
     if (!created) throw new BillcraftError('NOT_FOUND', 'Item not found', 404);
     return created;
@@ -382,7 +436,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
       throw new BillcraftError('NOT_FOUND', 'Item not found', 404);
     }
 
-    await this.db
+    const update = this.db
       .prepare(
         `UPDATE items SET
           category_id = ?,
@@ -415,8 +469,10 @@ export class D1BillcraftRepository implements BillcraftRepository {
         (input.isActive ?? current.isActive) ? 1 : 0,
         nowIso(),
         id,
-      )
-      .run();
+      );
+    await withUniqueCheck('items.code', 'Item code is already in use', () =>
+      update.run(),
+    );
 
     const updated = await this.getItem(id);
     if (!updated) throw new BillcraftError('NOT_FOUND', 'Item not found', 404);
@@ -434,7 +490,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
     await this.db.batch([
       this.db
         .prepare(
-          'UPDATE items SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ?',
+          'UPDATE items SET stock_qty = ROUND(stock_qty + ?, 6), updated_at = ? WHERE id = ?',
         )
         .bind(input.deltaQty, now, id),
       this.db
@@ -799,7 +855,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
     return warnings;
   }
 
-  private async nextSequence(docType: 'quote' | 'bill'): Promise<number> {
+  private async nextSequence(docType: 'quote'): Promise<number> {
     const row = await this.db
       .prepare(
         'UPDATE doc_sequences SET next_number = next_number + 1 WHERE doc_type = ? RETURNING next_number - 1 AS seq',
@@ -981,6 +1037,11 @@ export class D1BillcraftRepository implements BillcraftRepository {
       input.discountAmount ?? current.discountAmount,
       config.taxMode,
     );
+    assertTotalCoversPayments(
+      totals.totalAmount,
+      current.totalAmount,
+      current.paymentBreakdown.totalPaid,
+    );
     const now = nowIso();
 
     const stmts: D1PreparedStatementLike[] = [
@@ -1090,6 +1151,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
       throw new BillcraftError('NOT_FOUND', 'Quote not found', 404);
     }
 
+    const now = nowIso();
     return this.createQuote({
       customerId: source.customerId,
       customerSnapshot: source.customerSnapshot,
@@ -1100,8 +1162,8 @@ export class D1BillcraftRepository implements BillcraftRepository {
         type: d.type,
         value: d.value,
       })),
-      issuedAt: nowIso(),
-      validUntil: source.validUntil,
+      issuedAt: now,
+      validUntil: shiftValidUntil(source.issuedAt, source.validUntil, now),
       notes: source.notes,
       customFields: source.customFields,
       items: source.items.map((l) => ({
@@ -1130,7 +1192,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
         409,
       );
     }
-    if (quote.validUntil && quote.validUntil < nowIso()) {
+    if (quote.validUntil && normalizeEndDate(quote.validUntil) < nowIso()) {
       throw new BillcraftError(
         'QUOTE_EXPIRED',
         'This quote has expired and can no longer be accepted',
@@ -1163,6 +1225,15 @@ export class D1BillcraftRepository implements BillcraftRepository {
       );
     }
 
+    const amount = roundMoney(input.amount);
+    if (roundMoney(quote.paymentBreakdown.totalPaid + amount) > quote.totalAmount) {
+      throw new BillcraftError(
+        'OVERPAYMENT',
+        `Payment exceeds quote balance: maximum payable is ${quote.paymentBreakdown.balanceDue}`,
+        422,
+      );
+    }
+
     const id = newId();
     const now = nowIso();
     const paidAt = input.paidAt ?? now;
@@ -1177,7 +1248,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
       .bind(
         id,
         quoteId,
-        roundMoney(input.amount),
+        amount,
         input.paymentMethod ?? null,
         input.transactionRef ?? '',
         input.notes ?? '',
@@ -1463,6 +1534,11 @@ export class D1BillcraftRepository implements BillcraftRepository {
       input.discountAmount ?? current.discountAmount,
       config.taxMode,
     );
+    assertTotalCoversPayments(
+      totals.totalAmount,
+      current.totalAmount,
+      current.paymentBreakdown.totalPaid,
+    );
     const now = nowIso();
 
     const stmts: D1PreparedStatementLike[] = [
@@ -1577,14 +1653,24 @@ export class D1BillcraftRepository implements BillcraftRepository {
 
     const now = nowIso();
     const paidAt = input.paidAt ?? now;
-    const seq = await this.nextSequence('bill');
-    const billNumber = formatDocNumber(config.billPrefix, seq);
     const nextStatus = resolveBillStatusAfterPayment(
       bill.totalAmount,
       totalPaidAfter,
     );
 
-    const stmts: D1PreparedStatementLike[] = [];
+    // The number is taken inside the batch, so a failed finalize never leaves a gap,
+    // and every write requires the bill to still be a draft, so a repeated finalize
+    // is a no-op. printf('%04d') matches formatDocNumber's padding.
+    const stillDraft =
+      "EXISTS (SELECT 1 FROM bills WHERE id = ? AND status = 'draft')";
+    const nextNumber =
+      "(SELECT next_number FROM doc_sequences WHERE doc_type = 'bill')";
+
+    const stmts: D1PreparedStatementLike[] = [
+      this.db.prepare(
+        "INSERT OR IGNORE INTO doc_sequences (doc_type, next_number) VALUES ('bill', 1)",
+      ),
+    ];
 
     // Stock deduction if enabled
     if (config.enableStockTracking) {
@@ -1614,7 +1700,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
           if (!catalogItem || !catalogItem.trackStock) continue;
           requestedByItem.set(
             line.itemId,
-            (requestedByItem.get(line.itemId) ?? 0) + line.qty,
+            roundQty((requestedByItem.get(line.itemId) ?? 0) + line.qty),
           );
         }
 
@@ -1631,21 +1717,24 @@ export class D1BillcraftRepository implements BillcraftRepository {
           stmts.push(
             this.db
               .prepare(
-                'UPDATE items SET stock_qty = stock_qty - ?, updated_at = ? WHERE id = ?',
+                `UPDATE items SET stock_qty = ROUND(stock_qty - ?, 6), updated_at = ?
+                 WHERE id = ? AND ${stillDraft}`,
               )
-              .bind(totalQty, now, catalogItem.id),
+              .bind(totalQty, now, catalogItem.id, bill.id),
             this.db
               .prepare(
                 `INSERT INTO stock_movements (id, item_id, delta_qty, reason, ref_id, note, created_at)
-                 VALUES (?, ?, ?, 'bill_finalize', ?, ?, ?)`,
+                 SELECT ?, ?, ?, 'bill_finalize', ?, 'Finalized ' || ? || printf('%04d', ${nextNumber}), ?
+                 WHERE ${stillDraft}`,
               )
               .bind(
                 newId(),
                 catalogItem.id,
                 -totalQty,
                 bill.id,
-                `Finalized ${billNumber}`,
+                config.billPrefix,
                 now,
+                bill.id,
               ),
           );
         }
@@ -1660,7 +1749,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
             `INSERT INTO payments (
               id, quote_id, bill_id, amount, payment_method, transaction_ref,
               notes, is_token_advance, paid_at, created_at
-            ) VALUES (?, NULL, ?, ?, ?, ?, ?, 0, ?, ?)`,
+            ) SELECT ?, NULL, ?, ?, ?, ?, ?, 0, ?, ? WHERE ${stillDraft}`,
           )
           .bind(
             newId(),
@@ -1671,6 +1760,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
             input.notes ?? '',
             paidAt,
             now,
+            bill.id,
           ),
       );
     }
@@ -1678,14 +1768,20 @@ export class D1BillcraftRepository implements BillcraftRepository {
     stmts.push(
       this.db
         .prepare(
+          `UPDATE doc_sequences SET next_number = next_number + 1
+           WHERE doc_type = 'bill' AND ${stillDraft}`,
+        )
+        .bind(bill.id),
+      this.db
+        .prepare(
           `UPDATE bills SET
-            bill_number = ?,
+            bill_number = ? || printf('%04d', ${nextNumber} - 1),
             status = ?,
             finalized_at = ?,
             updated_at = ?
-          WHERE id = ?`,
+          WHERE id = ? AND status = 'draft'`,
         )
-        .bind(billNumber, nextStatus, now, now, bill.id),
+        .bind(config.billPrefix, nextStatus, now, now, bill.id),
     );
 
     await this.db.batch(stmts);
@@ -1762,7 +1858,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
     if (!canVoidBill(bill.status)) {
       throw new BillcraftError(
         'INVALID_STATE',
-        `Bill cannot be voided in status '${bill.status}'`,
+        `Bill cannot be discarded in status '${bill.status}'`,
         409,
       );
     }
@@ -1774,6 +1870,22 @@ export class D1BillcraftRepository implements BillcraftRepository {
         .bind(now, id),
     ];
 
+    // Reopen the source quote and hand its advance back, so it can be billed again
+    if (bill.sourceQuoteId) {
+      stmts.push(
+        this.db
+          .prepare(
+            'UPDATE payments SET bill_id = NULL WHERE bill_id = ? AND quote_id = ?',
+          )
+          .bind(id, bill.sourceQuoteId),
+        this.db
+          .prepare(
+            "UPDATE quotes SET status = 'accepted', updated_at = ? WHERE id = ? AND status = 'converted'",
+          )
+          .bind(now, bill.sourceQuoteId),
+      );
+    }
+
     // Restore stock based on recorded bill_finalize movements (even if stock tracking was later toggled off)
     const finalizedMovementsRes = await this.db
       .prepare(
@@ -1784,13 +1896,13 @@ export class D1BillcraftRepository implements BillcraftRepository {
 
     for (const row of finalizedMovementsRes.results) {
       const itemId = String(row.item_id);
-      const restoreQty = roundMoney(-Number(row.delta_qty ?? 0));
+      const restoreQty = roundQty(-Number(row.delta_qty ?? 0));
       if (restoreQty <= 0) continue;
 
       stmts.push(
         this.db
           .prepare(
-            'UPDATE items SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ?',
+            'UPDATE items SET stock_qty = ROUND(stock_qty + ?, 6), updated_at = ? WHERE id = ?',
           )
           .bind(restoreQty, now, itemId),
         this.db
@@ -1803,7 +1915,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
             itemId,
             restoreQty,
             bill.id,
-            `Voided ${bill.billNumber ?? bill.id}`,
+            `Discarded ${bill.billNumber ?? bill.id}`,
             now,
           ),
       );

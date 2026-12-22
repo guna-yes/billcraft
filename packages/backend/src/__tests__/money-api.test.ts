@@ -547,4 +547,191 @@ describe('Billcraft APIs — Money Operations & Edge Cases', () => {
       ).status,
     ).toBe(404);
   });
+
+  const line = (qty: number, unitPrice: number, itemId?: string) => ({
+    name: 'Line',
+    qty,
+    unitPrice,
+    ...(itemId ? { itemId } : {}),
+  });
+  const post = (path: string, body?: unknown) =>
+    req(path, { method: 'POST', body });
+  const newQuote = async (unitPrice: number, extra: object = {}) =>
+    (
+      await post('/quotes', {
+        customerSnapshot: { name: 'Buyer' },
+        items: [line(1, unitPrice)],
+        ...extra,
+      })
+    ).data;
+  const newBill = async (items: object[]) =>
+    (await post('/bills', { customerSnapshot: { name: 'Buyer' }, items })).data;
+
+  it('never lets payments exceed the quote or bill total', async () => {
+    const q = await newQuote(1000);
+    const over = await post(`/quotes/${q.id}/payments`, { amount: 1000.01 });
+    expect(over.status).toBe(422);
+    expect(over.data.error.code).toBe('OVERPAYMENT');
+
+    expect((await post(`/quotes/${q.id}/payments`, { amount: 800 })).status).toBe(201);
+    expect((await post(`/quotes/${q.id}/payments`, { amount: 201 })).status).toBe(422);
+
+    // The total cannot be edited below what the customer has already paid
+    const cutQuote = await req(`/quotes/${q.id}`, {
+      method: 'PATCH',
+      body: { items: [line(1, 500)] },
+    });
+    expect(cutQuote.status).toBe(422);
+
+    const bill = (await post(`/quotes/${q.id}/convert`)).data;
+    const cutBill = await req(`/bills/${bill.id}`, {
+      method: 'PATCH',
+      body: { items: [line(1, 500)] },
+    });
+    expect(cutBill.status).toBe(422);
+    expect((await req(`/bills/${bill.id}`)).data.totalAmount).toBe(1000);
+
+    // Paying exactly the total is allowed
+    const exact = await req(`/bills/${bill.id}`, {
+      method: 'PATCH',
+      body: { items: [line(1, 800)] },
+    });
+    expect(exact.status).toBe(200);
+    const fin = await post(`/bills/${bill.id}/finalize`, { paidAmount: 0 });
+    expect(fin.data.status).toBe('paid');
+  });
+
+  it('keeps final bill numbers sequential when a finalize fails or is repeated', async () => {
+    await req('/config', {
+      method: 'PUT',
+      body: { enableStockTracking: true, allowNegativeStock: false },
+    });
+    const item = (
+      await post('/items', { name: 'Rice', trackStock: true, stockQty: 1 })
+    ).data;
+
+    const first = await newBill([line(1, 10)]);
+    const tooMuch = await newBill([line(5, 10, item.id)]);
+    const last = await newBill([line(1, 10)]);
+
+    expect(
+      (await post(`/bills/${first.id}/finalize`, { paidAmount: 10 })).data.billNumber,
+    ).toBe('INV-0001');
+    expect(
+      (await post(`/bills/${tooMuch.id}/finalize`, { paidAmount: 50 })).status,
+    ).toBe(409);
+
+    // Same bill finalized twice at once: one number, one payment
+    await Promise.all([
+      post(`/bills/${last.id}/finalize`, { paidAmount: 10 }),
+      post(`/bills/${last.id}/finalize`, { paidAmount: 10 }),
+    ]);
+    const stored = (await req(`/bills/${last.id}`)).data;
+    expect(stored.billNumber).toBe('INV-0002');
+    expect(stored.paymentBreakdown.totalPaid).toBe(10);
+
+    const next = await newBill([line(1, 10)]);
+    expect(
+      (await post(`/bills/${next.id}/finalize`, { paidAmount: 10 })).data.billNumber,
+    ).toBe('INV-0003');
+  });
+
+  it('gives different sequential numbers to bills finalized at the same time', async () => {
+    const bills = await Promise.all(
+      Array.from({ length: 5 }, () => newBill([line(1, 10)])),
+    );
+    const done = await Promise.all(
+      bills.map((b) => post(`/bills/${b.id}/finalize`, { paidAmount: 10 })),
+    );
+    expect(done.map((d) => d.data.billNumber).sort()).toEqual([
+      'INV-0001',
+      'INV-0002',
+      'INV-0003',
+      'INV-0004',
+      'INV-0005',
+    ]);
+  });
+
+  it('discarding a bill reopens its quote with the advance and stops asking for payment', async () => {
+    await req('/config', { method: 'PUT', body: { upiId: 'shop@upi' } });
+    const q = await newQuote(1000);
+    await post(`/quotes/${q.id}/payments`, { amount: 400 });
+    const bill = (await post(`/quotes/${q.id}/convert`)).data;
+    await post(`/bills/${bill.id}/finalize`, { paidAmount: 100 });
+    expect((await req(`/public/bills/${bill.shareToken}`)).data.upiUri).not.toBeNull();
+
+    const discarded = await post(`/bills/${bill.id}/void`);
+    expect(discarded.data.status).toBe('void');
+    expect(discarded.data.billNumber).toBe('INV-0001');
+    // The payment taken on the bill itself stays on record
+    expect(discarded.data.paymentBreakdown.billPaid).toBe(100);
+    expect((await req(`/public/bills/${bill.shareToken}`)).data.upiUri).toBeNull();
+
+    const reopened = (await req(`/quotes/${q.id}`)).data;
+    expect(reopened.status).toBe('accepted');
+    expect(reopened.paymentBreakdown.tokenPaid).toBe(400);
+
+    const again = await post(`/quotes/${q.id}/convert`);
+    expect(again.status).toBe(201);
+    expect(again.data.paymentBreakdown.tokenPaid).toBe(400);
+  });
+
+  it('clones a quote dated today and keeps the same validity period', async () => {
+    const q = await newQuote(100, {
+      issuedAt: '2020-01-01T00:00:00.000Z',
+      validUntil: '2020-01-16',
+    });
+    const clone = (await post(`/quotes/${q.id}/duplicate`)).data;
+    const today = new Date().toISOString().slice(0, 10);
+    expect(clone.issuedAt.slice(0, 10)).toBe(today);
+    const days =
+      (Date.parse(clone.validUntil) - Date.parse(today)) / 86_400_000;
+    expect(days).toBe(15);
+
+    const noExpiry = await newQuote(100);
+    expect(
+      (await post(`/quotes/${noExpiry.id}/duplicate`)).data.validUntil,
+    ).toBeNull();
+  });
+
+  it('accepts a quote on its last valid day and hides stock from the customer', async () => {
+    const item = (
+      await post('/items', { name: 'Chair', trackStock: true, stockQty: 1 })
+    ).data;
+    const today = new Date().toISOString().slice(0, 10);
+    const q = await newQuote(100, {
+      validUntil: today,
+      items: [line(5, 100, item.id)],
+    });
+    const ok = await post(`/public/quotes/${q.shareToken}/accept`);
+    expect(ok.status).toBe(200);
+    expect(ok.data.status).toBe('accepted');
+    expect(ok.data).not.toHaveProperty('lowStockWarnings');
+
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const old = await newQuote(100, { validUntil: yesterday });
+    expect((await post(`/public/quotes/${old.shareToken}/accept`)).status).toBe(409);
+  });
+
+  it('restores fractional stock exactly and reports duplicate codes as a conflict', async () => {
+    await req('/config', { method: 'PUT', body: { enableStockTracking: true } });
+    const item = (
+      await post('/items', { name: 'Dal', code: 'D1', trackStock: true, stockQty: 10 })
+    ).data;
+    const bill = await newBill([line(1.125, 10, item.id)]);
+    await post(`/bills/${bill.id}/finalize`, { paidAmount: 5 });
+    expect((await req('/items?search=Dal')).data.items[0].stockQty).toBe(8.875);
+    await post(`/bills/${bill.id}/void`);
+    expect((await req('/items?search=Dal')).data.items[0].stockQty).toBe(10);
+
+    const dup = await post('/items', { name: 'Other', code: 'D1' });
+    expect(dup.status).toBe(409);
+    expect(dup.data.error.code).toBe('CONFLICT');
+    const other = (await post('/items', { name: 'Other', code: 'D2' })).data;
+    const rename = await req(`/items/${other.id}`, {
+      method: 'PATCH',
+      body: { code: 'D1' },
+    });
+    expect(rename.status).toBe(409);
+  });
 });

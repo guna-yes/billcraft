@@ -7,6 +7,7 @@ import {
   type QuoteWithDetails,
 } from '@guna-yes/billcraft-core';
 import type { PublicBusinessInfo } from '../client/billcraft-client.js';
+import { statusLabel } from '../components/status-label.js';
 
 export async function generateUpiQrDataUrl(upiUri: string): Promise<string> {
   return QRCode.toDataURL(upiUri, {
@@ -122,7 +123,7 @@ export async function generateDocumentPdf(params: {
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(9);
     pdf.text(
-      `Date: ${formatDate(doc.issuedAt)}  |  ${doc.status.toUpperCase()}`,
+      `Date: ${formatDate(doc.issuedAt)}  |  ${statusLabel(doc.status).toUpperCase()}`,
       pageWidth - margin,
       56,
       { align: 'right' },
@@ -161,7 +162,7 @@ export async function generateDocumentPdf(params: {
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(9);
     pdf.text(
-      `${title} ${docNumber}   |   ${formatDate(doc.issuedAt)}   |   ${doc.status.toUpperCase()}`,
+      `${title} ${docNumber}   |   ${formatDate(doc.issuedAt)}   |   ${statusLabel(doc.status).toUpperCase()}`,
       pageWidth / 2,
       y,
       { align: 'center' },
@@ -204,7 +205,7 @@ export async function generateDocumentPdf(params: {
     pdf.text(`Date: ${formatDate(doc.issuedAt)}`, pageWidth - margin, 71, {
       align: 'right',
     });
-    pdf.text(`Status: ${doc.status.toUpperCase()}`, pageWidth - margin, 83, {
+    pdf.text(`Status: ${statusLabel(doc.status).toUpperCase()}`, pageWidth - margin, 83, {
       align: 'right',
     });
 
@@ -378,7 +379,12 @@ export async function generateDocumentPdf(params: {
   }
 
   // ── UPI QR + Bank Details ───────────────────────────────────────────
-  if (layout.showUpiQr && business.upiId && doc.paymentBreakdown.balanceDue > 0) {
+  if (
+    layout.showUpiQr &&
+    business.upiId &&
+    doc.status !== 'void' &&
+    doc.paymentBreakdown.balanceDue > 0
+  ) {
     const upiUri = buildUpiUri({
       upiId: business.upiId,
       payeeName: business.upiPayeeName || business.businessName,
