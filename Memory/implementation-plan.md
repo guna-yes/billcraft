@@ -11,14 +11,14 @@ billcraft/
 ├── package.json                 # npm workspaces
 ├── tsconfig.base.json
 ├── packages/
-│   ├── core/                    # @billcraft/core — Pure TS (types, Zod schemas, math, state rules, Repo interface)
-│   ├── backend/                 # @billcraft/backend — Runtime-agnostic Hono router + service layer
-│   ├── adapter-d1/              # @billcraft/adapter-d1 — Cloudflare D1 repository + SQL migrations
-│   └── ui/                      # @billcraft/ui (Phase 4) — Web Components + client-side PDF/UPI QR + SDK
+│   ├── core/                    # @guna-yes/billcraft-core — Pure TS (types, Zod schemas, math, state rules, Repo interface)
+│   ├── backend/                 # @guna-yes/billcraft-backend — Runtime-agnostic Hono router + service layer
+│   ├── adapter-d1/              # @guna-yes/billcraft-adapter-d1 — Cloudflare D1 repository + SQL migrations
+│   └── ui/                      # @guna-yes/billcraft-ui (Phase 4) — Web Components + client-side PDF/UPI QR + SDK
 ├── apps/
 │   └── worker-api/              # Cloudflare Worker entrypoint (wrangler.jsonc)
 └── scripts/
-    └── provision-instance.ts    # (Phase 5) Super Admin CLI to create a new D1 DB, migrate, and seed config
+    └── provision-instance.mjs   # (Phase 5) Super Admin CLI to create a new D1 DB, migrate, set API_KEY, and deploy
 ```
 
 > [!NOTE]
@@ -104,4 +104,4 @@ All money values use standard decimal numbers (`REAL`, rounded to 2 decimal plac
 | **Phase 2: `@billcraft/backend` & `@billcraft/adapter-d1`** | SQL migrations (`0001_init.sql`), atomic `db.batch()` D1 adapter, Hono routes, `GET /summary`, payment & token carry-over logic. | Vitest integration tests against local SQLite/Miniflare D1 covering quote→token→bill→finalize→void & optional stock tracking. |
 | **Phase 3: `apps/worker-api`** | `wrangler.jsonc` Worker app, local D1 migrations, and API smoke tests. | Local `wrangler dev` + `curl`/test suite against a live local D1 database. |
 | **Phase 4: `@billcraft/ui` & PDF/Sharing** | Framework-agnostic Web Components (`<billcraft-app>`), `@billcraft/client` SDK, client-side PDF (`pdf-lib`/`jsPDF`) with UPI QR + payment date breakdown, Capacitor `@capacitor/share` guide for `crk-admin`. | Build check + test harness in browser + integration check with `crk-admin` (Angular). |
-| **Phase 5: Super Admin Provisioning** | `scripts/provision-instance.ts` CLI + control-plane registry to spin up a new D1 DB, migrate, and seed config per project (deferred until Phases 1–4 work end-to-end). | Provision a fresh test D1 instance and verify isolated end-to-end API calls. |
+| **Phase 5: Super Admin Provisioning & Packaging** | `scripts/provision-instance.mjs` CLI to spin up an isolated D1 DB, migrate, set `API_KEY`, and deploy; `@guna-yes/billcraft-*` GitHub Packages publishing via `.github/workflows/publish.yml`. | Dry-run provisioning + GitHub Actions `v0.1.0` publish verified (`@guna-yes/billcraft-ui@0.1.0` consumed in `crk-admin`). |

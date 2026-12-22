@@ -78,6 +78,20 @@ function newShareToken(): string {
   return crypto.randomUUID().replace(/-/g, '');
 }
 
+const D1_MAX_BIND_PARAMS = 90;
+
+function chunkArray<T>(items: T[], size = D1_MAX_BIND_PARAMS): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+function normalizeEndDate(value: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T23:59:59.999Z` : value;
+}
+
 export class D1BillcraftRepository implements BillcraftRepository {
   constructor(private readonly db: D1DatabaseLike) {}
 
@@ -577,7 +591,8 @@ export class D1BillcraftRepository implements BillcraftRepository {
           `SELECT p.* FROM payments p
            LEFT JOIN quotes q ON p.quote_id = q.id
            LEFT JOIN bills b ON p.bill_id = b.id
-           WHERE q.customer_id = ? OR b.customer_id = ?
+           WHERE (q.customer_id = ? OR b.customer_id = ?)
+             AND (b.id IS NULL OR b.status != 'void')
            ORDER BY p.paid_at ASC`,
         )
         .bind(id, id)
@@ -650,7 +665,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
     }
     if (filter?.to) {
       clauses.push('issued_at <= ?');
-      params.push(filter.to);
+      params.push(normalizeEndDate(filter.to));
     }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
@@ -747,24 +762,26 @@ export class D1BillcraftRepository implements BillcraftRepository {
     ];
     if (itemIds.length === 0) return [];
 
-    const placeholders = itemIds.map(() => '?').join(',');
-    const res = await this.db
-      .prepare(
-        `SELECT id, name, track_stock, stock_qty FROM items WHERE id IN (${placeholders})`,
-      )
-      .bind(...itemIds)
-      .all();
-
-    const itemMap = new Map(
-      res.results.map((r) => [
-        String(r.id),
-        {
+    const itemMap = new Map<
+      string,
+      { name: string; trackStock: boolean; stockQty: number }
+    >();
+    for (const chunk of chunkArray(itemIds)) {
+      const placeholders = chunk.map(() => '?').join(',');
+      const res = await this.db
+        .prepare(
+          `SELECT id, name, track_stock, stock_qty FROM items WHERE id IN (${placeholders})`,
+        )
+        .bind(...chunk)
+        .all();
+      for (const r of res.results) {
+        itemMap.set(String(r.id), {
           name: String(r.name),
           trackStock: Number(r.track_stock) === 1,
           stockQty: Number(r.stock_qty ?? 0),
-        },
-      ]),
-    );
+        });
+      }
+    }
 
     const warnings: LowStockWarning[] = [];
     for (const line of lineItems) {
@@ -784,10 +801,21 @@ export class D1BillcraftRepository implements BillcraftRepository {
 
   private async nextSequence(docType: 'quote' | 'bill'): Promise<number> {
     const row = await this.db
-      .prepare('SELECT next_number FROM doc_sequences WHERE doc_type = ?')
+      .prepare(
+        'UPDATE doc_sequences SET next_number = next_number + 1 WHERE doc_type = ? RETURNING next_number - 1 AS seq',
+      )
       .bind(docType)
-      .first();
-    return Number(row?.next_number ?? 1);
+      .first<{ seq: number }>();
+    if (row && typeof row.seq === 'number') {
+      return row.seq;
+    }
+    await this.db
+      .prepare(
+        'INSERT OR IGNORE INTO doc_sequences (doc_type, next_number) VALUES (?, 2)',
+      )
+      .bind(docType)
+      .run();
+    return 1;
   }
 
   private computeWithDiscounts(
@@ -864,11 +892,6 @@ export class D1BillcraftRepository implements BillcraftRepository {
           now,
           now,
         ),
-      this.db
-        .prepare(
-          'UPDATE doc_sequences SET next_number = next_number + 1 WHERE doc_type = ?',
-        )
-        .bind('quote'),
     ];
 
     input.items.forEach((line, idx) => {
@@ -916,6 +939,17 @@ export class D1BillcraftRepository implements BillcraftRepository {
       throw new BillcraftError(
         'INVALID_STATE',
         'Converted quotes cannot be edited',
+        409,
+      );
+    }
+    if (
+      current.status === 'converted' &&
+      input.status !== undefined &&
+      input.status !== 'converted'
+    ) {
+      throw new BillcraftError(
+        'INVALID_STATE',
+        'Converted quote status cannot be changed back',
         409,
       );
     }
@@ -1096,6 +1130,13 @@ export class D1BillcraftRepository implements BillcraftRepository {
         409,
       );
     }
+    if (quote.validUntil && quote.validUntil < nowIso()) {
+      throw new BillcraftError(
+        'QUOTE_EXPIRED',
+        'This quote has expired and can no longer be accepted',
+        409,
+      );
+    }
     await this.db
       .prepare("UPDATE quotes SET status = 'accepted', updated_at = ? WHERE id = ?")
       .bind(nowIso(), quote.id)
@@ -1162,6 +1203,19 @@ export class D1BillcraftRepository implements BillcraftRepository {
       throw new BillcraftError(
         'INVALID_STATE',
         `Quote cannot be converted in status '${quote.status}'`,
+        409,
+      );
+    }
+    const existingBill = await this.db
+      .prepare(
+        "SELECT id FROM bills WHERE source_quote_id = ? AND status != 'void' LIMIT 1",
+      )
+      .bind(quote.id)
+      .first();
+    if (existingBill) {
+      throw new BillcraftError(
+        'INVALID_STATE',
+        'An active bill already exists for this quote',
         409,
       );
     }
@@ -1513,6 +1567,13 @@ export class D1BillcraftRepository implements BillcraftRepository {
         422,
       );
     }
+    if (totalPaidAfter > bill.totalAmount) {
+      throw new BillcraftError(
+        'OVERPAYMENT',
+        `Payment exceeds bill balance: maximum payable is ${bill.paymentBreakdown.balanceDue}`,
+        422,
+      );
+    }
 
     const now = nowIso();
     const paidAt = input.paidAt ?? now;
@@ -1533,24 +1594,36 @@ export class D1BillcraftRepository implements BillcraftRepository {
         ),
       ];
       if (itemIds.length > 0) {
-        const placeholders = itemIds.map(() => '?').join(',');
-        const itemsRes = await this.db
-          .prepare(`SELECT * FROM items WHERE id IN (${placeholders})`)
-          .bind(...itemIds)
-          .all();
-        const itemMap = new Map(
-          itemsRes.results.map((r) => [String(r.id), mapItemRow(r)]),
-        );
+        const itemMap = new Map<string, Item>();
+        for (const chunk of chunkArray(itemIds)) {
+          const placeholders = chunk.map(() => '?').join(',');
+          const itemsRes = await this.db
+            .prepare(`SELECT * FROM items WHERE id IN (${placeholders})`)
+            .bind(...chunk)
+            .all();
+          for (const r of itemsRes.results) {
+            itemMap.set(String(r.id), mapItemRow(r));
+          }
+        }
 
+        // Aggregate requested qty per itemId so duplicate lines on the same bill cannot bypass stock checks
+        const requestedByItem = new Map<string, number>();
         for (const line of bill.items) {
           if (!line.itemId) continue;
           const catalogItem = itemMap.get(line.itemId);
           if (!catalogItem || !catalogItem.trackStock) continue;
+          requestedByItem.set(
+            line.itemId,
+            (requestedByItem.get(line.itemId) ?? 0) + line.qty,
+          );
+        }
 
-          if (!config.allowNegativeStock && catalogItem.stockQty < line.qty) {
+        for (const [itemId, totalQty] of requestedByItem.entries()) {
+          const catalogItem = itemMap.get(itemId)!;
+          if (!config.allowNegativeStock && catalogItem.stockQty < totalQty) {
             throw new BillcraftError(
               'INSUFFICIENT_STOCK',
-              `Insufficient stock for '${catalogItem.name}': available ${catalogItem.stockQty}, requested ${line.qty}`,
+              `Insufficient stock for '${catalogItem.name}': available ${catalogItem.stockQty}, requested ${totalQty}`,
               409,
             );
           }
@@ -1560,7 +1633,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
               .prepare(
                 'UPDATE items SET stock_qty = stock_qty - ?, updated_at = ? WHERE id = ?',
               )
-              .bind(line.qty, now, catalogItem.id),
+              .bind(totalQty, now, catalogItem.id),
             this.db
               .prepare(
                 `INSERT INTO stock_movements (id, item_id, delta_qty, reason, ref_id, note, created_at)
@@ -1569,7 +1642,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
               .bind(
                 newId(),
                 catalogItem.id,
-                -line.qty,
+                -totalQty,
                 bill.id,
                 `Finalized ${billNumber}`,
                 now,
@@ -1613,11 +1686,6 @@ export class D1BillcraftRepository implements BillcraftRepository {
           WHERE id = ?`,
         )
         .bind(billNumber, nextStatus, now, now, bill.id),
-      this.db
-        .prepare(
-          'UPDATE doc_sequences SET next_number = next_number + 1 WHERE doc_type = ?',
-        )
-        .bind('bill'),
     );
 
     await this.db.batch(stmts);
@@ -1646,6 +1714,13 @@ export class D1BillcraftRepository implements BillcraftRepository {
     const paidAt = input.paidAt ?? now;
     const amount = roundMoney(input.amount);
     const nextTotalPaid = roundMoney(bill.paymentBreakdown.totalPaid + amount);
+    if (nextTotalPaid > bill.totalAmount) {
+      throw new BillcraftError(
+        'OVERPAYMENT',
+        `Payment exceeds bill balance: maximum payable is ${bill.paymentBreakdown.balanceDue}`,
+        422,
+      );
+    }
     const nextStatus = resolveBillStatusAfterPayment(
       bill.totalAmount,
       nextTotalPaid,
@@ -1692,7 +1767,6 @@ export class D1BillcraftRepository implements BillcraftRepository {
       );
     }
 
-    const config = await this.getConfig();
     const now = nowIso();
     const stmts: D1PreparedStatementLike[] = [
       this.db
@@ -1700,49 +1774,39 @@ export class D1BillcraftRepository implements BillcraftRepository {
         .bind(now, id),
     ];
 
-    if (config.enableStockTracking) {
-      const itemIds = [
-        ...new Set(
-          bill.items.map((l) => l.itemId).filter((itemId): itemId is string => !!itemId),
-        ),
-      ];
-      if (itemIds.length > 0) {
-        const placeholders = itemIds.map(() => '?').join(',');
-        const itemsRes = await this.db
-          .prepare(`SELECT * FROM items WHERE id IN (${placeholders})`)
-          .bind(...itemIds)
-          .all();
-        const itemMap = new Map(
-          itemsRes.results.map((r) => [String(r.id), mapItemRow(r)]),
-        );
+    // Restore stock based on recorded bill_finalize movements (even if stock tracking was later toggled off)
+    const finalizedMovementsRes = await this.db
+      .prepare(
+        "SELECT item_id, delta_qty FROM stock_movements WHERE ref_id = ? AND reason = 'bill_finalize'",
+      )
+      .bind(bill.id)
+      .all();
 
-        for (const line of bill.items) {
-          if (!line.itemId) continue;
-          const catalogItem = itemMap.get(line.itemId);
-          if (!catalogItem || !catalogItem.trackStock) continue;
+    for (const row of finalizedMovementsRes.results) {
+      const itemId = String(row.item_id);
+      const restoreQty = roundMoney(-Number(row.delta_qty ?? 0));
+      if (restoreQty <= 0) continue;
 
-          stmts.push(
-            this.db
-              .prepare(
-                'UPDATE items SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ?',
-              )
-              .bind(line.qty, now, catalogItem.id),
-            this.db
-              .prepare(
-                `INSERT INTO stock_movements (id, item_id, delta_qty, reason, ref_id, note, created_at)
-                 VALUES (?, ?, ?, 'bill_void', ?, ?, ?)`,
-              )
-              .bind(
-                newId(),
-                catalogItem.id,
-                line.qty,
-                bill.id,
-                `Voided ${bill.billNumber ?? bill.id}`,
-                now,
-              ),
-          );
-        }
-      }
+      stmts.push(
+        this.db
+          .prepare(
+            'UPDATE items SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ?',
+          )
+          .bind(restoreQty, now, itemId),
+        this.db
+          .prepare(
+            `INSERT INTO stock_movements (id, item_id, delta_qty, reason, ref_id, note, created_at)
+             VALUES (?, ?, ?, 'bill_void', ?, ?, ?)`,
+          )
+          .bind(
+            newId(),
+            itemId,
+            restoreQty,
+            bill.id,
+            `Voided ${bill.billNumber ?? bill.id}`,
+            now,
+          ),
+      );
     }
 
     await this.db.batch(stmts);
@@ -1770,12 +1834,13 @@ export class D1BillcraftRepository implements BillcraftRepository {
       payParams.push(range.from);
     }
     if (range?.to) {
+      const normalizedTo = normalizeEndDate(range.to);
       quoteClauses.push('issued_at <= ?');
-      quoteParams.push(range.to);
+      quoteParams.push(normalizedTo);
       billClauses.push('issued_at <= ?');
-      billParams.push(range.to);
+      billParams.push(normalizedTo);
       payClauses.push('paid_at <= ?');
-      payParams.push(range.to);
+      payParams.push(normalizedTo);
     }
 
     const qWhere =
@@ -1873,16 +1938,16 @@ export class D1BillcraftRepository implements BillcraftRepository {
     billCollected = roundMoney(billCollected);
     const totalCollected = roundMoney(tokenCollected + billCollected);
 
-    // Compute receivables per active bill (independent of date-filtered payments or unconverted quote tokens)
+    // Compute receivables per active bill via chunked IN queries (respecting D1 100-param limit)
     const activeBillIds = bills.map((b) => b.id);
     const paidByBill = new Map<string, number>();
-    if (activeBillIds.length > 0) {
-      const ph = activeBillIds.map(() => '?').join(',');
+    for (const chunk of chunkArray(activeBillIds)) {
+      const ph = chunk.map(() => '?').join(',');
       const allBillPaymentsRes = await this.db
         .prepare(
           `SELECT bill_id, SUM(amount) as paid_sum FROM payments WHERE bill_id IN (${ph}) GROUP BY bill_id`,
         )
-        .bind(...activeBillIds)
+        .bind(...chunk)
         .all();
       for (const row of allBillPaymentsRes.results) {
         if (row.bill_id) {

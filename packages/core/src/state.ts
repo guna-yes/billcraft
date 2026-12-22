@@ -6,6 +6,8 @@ export type BillcraftErrorCode =
   | 'INVALID_STATE'
   | 'INSUFFICIENT_STOCK'
   | 'PAYMENT_REQUIRED'
+  | 'OVERPAYMENT'
+  | 'QUOTE_EXPIRED'
   | 'CONFLICT';
 
 export class BillcraftError extends Error {

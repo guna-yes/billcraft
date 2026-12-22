@@ -10,21 +10,25 @@
 
 ## Core Decisions
 1. **Architecture (Adapter-Ready Monorepo):**
-   - `@billcraft/core` — Pure TypeScript (types, Zod schemas, decimal math/tax helpers, state machine guards, `BillcraftRepository` interface).
-   - `@billcraft/backend` — Runtime-agnostic Hono router + service layer.
-   - `@billcraft/adapter-d1` — Cloudflare D1 (SQLite) repository + SQL migrations (first v1 driver; Postgres adapter can be added later).
-   - `apps/worker-api` — Cloudflare Worker entrypoint (`wrangler.jsonc`).
-   - `@billcraft/ui` (Phase 4) — Framework-agnostic **Lit** Web Components (`<billcraft-app>`, `<billcraft-public-view>`) + `BillcraftClient` SDK + `jsPDF`/`qrcode` PDF generator + self-contained Vite library bundle (`dist/billcraft-ui.js`, `dist/billcraft-client.js`) + local Vite preview (`packages/ui/demo/`), integrated into `CRK Project/crk-admin` (`app-billcraft-panel`).
-2. **Deployment / Tenancy Model:**
+   - `@guna-yes/billcraft-core` — Pure TypeScript (types, Zod schemas, decimal math/tax helpers, state machine guards, `BillcraftRepository` interface).
+   - `@guna-yes/billcraft-backend` — Runtime-agnostic Hono router + service layer.
+   - `@guna-yes/billcraft-adapter-d1` — Cloudflare D1 (SQLite) repository + SQL migrations (first v1 driver; Postgres adapter can be added later).
+   - `apps/worker-api` (`@guna-yes/billcraft-worker-api`) — Cloudflare Worker entrypoint (`wrangler.jsonc`, with `env.production` block).
+   - `@guna-yes/billcraft-ui` (Phase 4) — Framework-agnostic **Lit** Web Components (`<billcraft-app>`, `<billcraft-public-view>`) + `BillcraftClient` SDK + `jsPDF`/`qrcode` PDF generator + self-contained Vite library bundle (`dist/billcraft-ui.js`, `dist/billcraft-client.js`) + local Vite preview (`packages/ui/demo/`), published to GitHub Packages and integrated into `CRK Project/crk-admin` (`app-billcraft-panel`).
+2. **Package Distribution & GitHub Packages (`npm.pkg.github.com`):**
+   - Packages are scoped under `@guna-yes/*` (`publishConfig.registry = https://npm.pkg.github.com`, `files` allowlists including `migrations/` on `adapter-d1`).
+   - `.github/workflows/publish.yml` runs `npm ci` → `npm run build` → `npm run typecheck` → `npm test` → `npm run publish:gh` on `v*` tags (build runs before typecheck because `dist/` is gitignored).
+   - Consumer apps (e.g. `crk-admin`) configure `.npmrc` with `@guna-yes:registry=https://npm.pkg.github.com` and `//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}` (classic PAT with `read:packages` stored outside git).
+3. **Deployment / Tenancy Model:**
    - **Option B (Separate D1 DB per client project)** for clean isolation and easy client handoff.
-   - **Build end application first (Phases 1–4)**, then add **Super Admin provisioning (Phase 5)** once verified end-to-end.
+   - **Phase 5 Provisioning (`scripts/provision-instance.mjs`):** Generates `instances/<slug>/wrangler.jsonc` + `.env.client` (gitignored) and with `--deploy` creates the D1 DB, auto-confirms remote migrations (`--remote`), uploads `API_KEY` secret, and deploys the Worker (requires `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` in non-interactive shells, or active `wrangler login`).
    - **Optional Auth (`apps/worker-api`):** `API_KEY` env secret protects admin routes via `Authorization: Bearer <token>` or `X-Billcraft-Key`; `/health` and `/public/*` remain open.
-3. **Data Model Conventions:**
+4. **Data Model Conventions:**
    - Plain, familiar column names (`purchase_price`, `sell_price`, `tax_rate`, `unit_price`, `line_total`, `discount_amount`, `subtotal`, `tax_amount`, `total_amount`, `amount`, `code`).
    - Separate `quote_terms_and_conditions` and `bill_terms_and_conditions` (plus fallback `terms_and_conditions`), `bank_details_json`, `logo_url`, `owner_name`, `owner_signature_url`, and `layout_config_json` live in `inventory_config`.
    - **Categories + Items:** `categories` (with optional `parent_id` subcategories) and `items` linked via `category_id`. Line-item editors provide per-row optional Category filtering + Item `<datalist>` autocomplete or custom text.
    - **Optional Stock Tracking:** `enable_stock_tracking` (default `0`) and `allow_negative_stock` (default `1`) in `inventory_config`, plus `track_stock` (default `0`) on `items`. Adding stock is optional; `stock_movements` is only recorded when tracking is enabled or stock is manually adjusted.
-4. **Quote → Payment → Bill Rules:**
+5. **Quote → Payment → Bill Rules:**
    - **All Quotes (including `converted`) and Draft Bills are editable by admin** (Bills lock once finalized). Only `draft` quotes without recorded payments can be deleted (`DELETE /quotes/:id`).
    - **Multiple Discount Rows:** Quotes and Draft Bills support multiple discount rows (`discounts_json`, each `flat` or `percent` of subtotal), summed into `discount_amount` and carried over on Quote → Bill conversion.
    - **Payment-First Flow (`require_payment_before_bill = 1`):**
@@ -32,7 +36,7 @@
      - **Token / Advance Payments** recorded against Quotes in the unified `payments` table (`amount` mandatory; `payment_method`, `transaction_ref`, `notes` optional) and carried over on Quote → Bill conversion.
      - **Bill Finalization** requires `paid_amount` (mandatory) + optional `payment_method`, `transaction_ref`, `notes`. **Partial payments are allowed** (`total_paid > 0`), with `balance_due` tracked.
      - **Final Bill Breakdown** returns chronological `payments` showing when and how much token/bill amount was paid (including dates).
-5. **Layouts, PDF & Dashboard Summary:**
+6. **Layouts, PDF & Dashboard Summary:**
    - **3 Selectable Templates (`classic`, `modern`, `compact`):** Configurable independently for Quotes & Bills in Settings with `accentColor`, client-side resized Business Icon (`logo_url`), optional Owner Name & Digital Signature (`owner_name`, `owner_signature_url`), section toggles, and live **Show Preview** modal + Sample PDF download.
    - **No server-side PDF storage:** JSON data is stored in D1; PDFs (with UPI QR, payment date breakdown, bank details, and authorized signatory) are rendered on demand client-side (`jsPDF` + `qrcode`) and shared via Web Share / Capacitor `@capacitor/share`.
    - **Pagination & Filters:** `GET /quotes`, `GET /bills`, `GET /items`, and `GET /customers` return `PaginatedResult<T>` (`{ items, total, page, limit, totalPages }`) with SQL `LIMIT/OFFSET` + `search` / `status` / `categoryId` / `from` / `to` filters. Categories remain unpaginated (small list needed for dropdowns).
@@ -47,3 +51,4 @@
 - **Phase 3:** `apps/worker-api` + local D1 verification
 - **Phase 4:** `@billcraft/ui` (Web Components) + client-side PDF/UPI QR + `crk-admin` integration
 - **Phase 5:** Super Admin provisioning CLI (`scripts/provision-instance.mjs`) + distribution-ready package manifests (`files`, `migrations`, `pack:all`) + `apps/worker-api` production `wrangler.jsonc` env
+- **Quality & Testing Gate (Ongoing SDLC Rule):** Every money, tax, discount, stock, state-machine, concurrency, and auth rule must have comprehensive unit + integration tests covering edge cases and failure paths, running in CI on every push.

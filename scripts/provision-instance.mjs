@@ -144,15 +144,18 @@ function main() {
   let deployedUrl = `https://${workerName}.<your-subdomain>.workers.dev`;
   if (args.deploy && !args.dryRun) {
     console.log('Applying D1 migrations to remote database...');
-    runWrangler([
-      'd1',
-      'migrations',
-      'apply',
-      'DB',
-      '--remote',
-      '--config',
-      wranglerPath,
-    ]);
+    runWrangler(
+      [
+        'd1',
+        'migrations',
+        'apply',
+        'DB',
+        '--remote',
+        '--config',
+        wranglerPath,
+      ],
+      { input: 'y\n' },
+    );
 
     console.log('Uploading API_KEY secret...');
     runWrangler(['secret', 'put', 'API_KEY', '--config', wranglerPath], {

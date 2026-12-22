@@ -322,8 +322,10 @@ export function createBillcraftApp<
           })
         : null;
 
+    const { lowStockWarnings: _hiddenStock, ...publicQuote } = quote;
+
     return c.json({
-      quote,
+      quote: publicQuote,
       business: {
         businessName: config.businessName,
         businessAddress: config.businessAddress,

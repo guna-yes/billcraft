@@ -226,6 +226,7 @@ export interface PaymentBreakdown {
   billPaid: number;
   totalPaid: number;
   balanceDue: number;
+  overpaidAmount: number;
   payments: Payment[];
 }
 

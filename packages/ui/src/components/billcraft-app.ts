@@ -858,6 +858,7 @@ export class BillcraftApp extends LitElement {
         billPaid: kind === 'bill' ? 9000 : 0,
         totalPaid: kind === 'bill' ? 19000 : 10000,
         balanceDue: kind === 'bill' ? 10000 : 19000,
+        overpaidAmount: 0,
         payments: [
           {
             id: 'p1',

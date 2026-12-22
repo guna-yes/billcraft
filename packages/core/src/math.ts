@@ -56,8 +56,38 @@ export function calculateDocumentTotals(
 ): DocumentTotalsResult {
   const lines = items.map((item) => calculateLineItem(item, taxMode));
   const subtotal = roundMoney(lines.reduce((sum, l) => sum + l.lineSubtotal, 0));
-  const taxAmount = roundMoney(lines.reduce((sum, l) => sum + l.lineTax, 0));
   const discount = roundMoney(Math.max(0, discountAmount));
+  const effectiveDiscount = Math.min(subtotal, discount);
+
+  let taxAmount = 0;
+  if (effectiveDiscount <= 0 || subtotal <= 0 || taxMode === 'none') {
+    taxAmount = roundMoney(lines.reduce((sum, l) => sum + l.lineTax, 0));
+  } else {
+    let lastPositiveIdx = -1;
+    for (let i = 0; i < lines.length; i += 1) {
+      if ((lines[i]?.lineSubtotal ?? 0) > 0) {
+        lastPositiveIdx = i;
+      }
+    }
+
+    let allocatedDiscount = 0;
+    for (let i = 0; i < lines.length; i += 1) {
+      const lineSub = lines[i]?.lineSubtotal ?? 0;
+      let lineDiscount = 0;
+      if (lineSub > 0) {
+        if (i === lastPositiveIdx) {
+          lineDiscount = roundMoney(effectiveDiscount - allocatedDiscount);
+        } else {
+          lineDiscount = roundMoney((lineSub / subtotal) * effectiveDiscount);
+          allocatedDiscount = roundMoney(allocatedDiscount + lineDiscount);
+        }
+      }
+      const taxable = roundMoney(Math.max(0, lineSub - lineDiscount));
+      const rate = items[i]?.taxRate ?? 0;
+      taxAmount = roundMoney(taxAmount + roundMoney(taxable * (rate / 100)));
+    }
+  }
+
   const totalAmount = roundMoney(Math.max(0, subtotal - discount + taxAmount));
 
   return {
@@ -134,12 +164,14 @@ export function computePaymentBreakdown(
   billPaid = roundMoney(billPaid);
   const totalPaid = roundMoney(tokenPaid + billPaid);
   const balanceDue = roundMoney(Math.max(0, totalAmount - totalPaid));
+  const overpaidAmount = roundMoney(Math.max(0, totalPaid - totalAmount));
 
   return {
     tokenPaid,
     billPaid,
     totalPaid,
     balanceDue,
+    overpaidAmount,
     payments,
   };
 }

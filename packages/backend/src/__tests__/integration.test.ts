@@ -46,12 +46,24 @@ function createSqliteD1Shim(): D1DatabaseLike {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
 
+  const assertParamLimit = (values: SQLInputValue[]) => {
+    if (values.length > 100) {
+      throw new Error(
+        `D1_ERROR: too many SQL variables (${values.length} > 100)`,
+      );
+    }
+  };
+
+  type InternalStmt = D1PreparedStatementLike & { _runSync: () => D1ResultLike<any> };
+
   const makeStmt = (
     query: string,
     boundValues: SQLInputValue[] = [],
-  ): D1PreparedStatementLike => ({
+  ): InternalStmt => ({
     bind(...values: unknown[]) {
-      return makeStmt(query, values as SQLInputValue[]);
+      const next = values as SQLInputValue[];
+      assertParamLimit(next);
+      return makeStmt(query, next);
     },
     async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
       const stmt = sqlite.prepare(query);
@@ -65,10 +77,13 @@ function createSqliteD1Shim(): D1DatabaseLike {
       const rows = stmt.all(...boundValues) as T[];
       return { results: rows, success: true };
     },
-    async run<T = Record<string, unknown>>(): Promise<D1ResultLike<T>> {
+    _runSync() {
       const stmt = sqlite.prepare(query);
       stmt.run(...boundValues);
       return { results: [], success: true };
+    },
+    async run<T = Record<string, unknown>>(): Promise<D1ResultLike<T>> {
+      return this._runSync();
     },
   });
 
@@ -83,7 +98,7 @@ function createSqliteD1Shim(): D1DatabaseLike {
       try {
         const results: D1ResultLike<T>[] = [];
         for (const s of statements) {
-          results.push(await s.run<T>());
+          results.push((s as InternalStmt)._runSync());
         }
         sqlite.exec('COMMIT');
         return results;
@@ -268,7 +283,7 @@ describe('Billcraft backend + D1 integration', () => {
       body: { discountAmount: 700 },
     });
     expect(editBillRes.status).toBe(200);
-    expect(editBillRes.data.totalAmount).toBe(47000);
+    expect(editBillRes.data.totalAmount).toBe(46875.56);
 
     // 10. Finalize bill with partial payment (20000 + 10000 token = 30000)
     const finRes = await req(`/bills/${convRes.data.id}/finalize`, {
@@ -281,7 +296,7 @@ describe('Billcraft backend + D1 integration', () => {
     expect(finRes.data.paymentBreakdown.tokenPaid).toBe(10000);
     expect(finRes.data.paymentBreakdown.billPaid).toBe(20000);
     expect(finRes.data.paymentBreakdown.totalPaid).toBe(30000);
-    expect(finRes.data.paymentBreakdown.balanceDue).toBe(17000);
+    expect(finRes.data.paymentBreakdown.balanceDue).toBe(16875.56);
     expect(finRes.data.paymentBreakdown.payments).toHaveLength(2);
 
     // Verify stock deducted from 5 -> 3
@@ -299,7 +314,7 @@ describe('Billcraft backend + D1 integration', () => {
     // 11. Pay remaining balance -> status becomes 'paid'
     const payRestRes = await req(`/bills/${convRes.data.id}/payments`, {
       method: 'POST',
-      body: { amount: 17000 },
+      body: { amount: 16875.56 },
     });
     expect(payRestRes.status).toBe(201);
     expect(payRestRes.data.status).toBe('paid');
@@ -310,10 +325,10 @@ describe('Billcraft backend + D1 integration', () => {
     expect(summaryRes.status).toBe(200);
     expect(summaryRes.data.quotes.count).toBe(2);
     expect(summaryRes.data.quotes.conversionRate).toBe(50);
-    expect(summaryRes.data.bills.totalBilled).toBe(47000);
-    expect(summaryRes.data.bills.totalCollected).toBe(47000);
+    expect(summaryRes.data.bills.totalBilled).toBe(46875.56);
+    expect(summaryRes.data.bills.totalCollected).toBe(46875.56);
     expect(summaryRes.data.bills.tokenCollected).toBe(10000);
-    expect(summaryRes.data.bills.billCollected).toBe(37000);
+    expect(summaryRes.data.bills.billCollected).toBe(36875.56);
 
     // 13. Void bill -> stock restored
     const voidRes = await req(`/bills/${convRes.data.id}/void`, {
@@ -391,5 +406,250 @@ describe('Billcraft backend + D1 integration', () => {
     expect(pageRes.data.total).toBe(1);
     expect(pageRes.data.items).toHaveLength(1);
     expect(pageRes.data.totalPages).toBe(1);
+  });
+
+  it('computes GST on post-discount subtotal and rejects reopening/double-converting quotes', async () => {
+    await req('/config', {
+      method: 'PUT',
+      body: { taxMode: 'gst' },
+    });
+
+    const q = await req('/quotes', {
+      method: 'POST',
+      body: {
+        customerSnapshot: { name: 'Discount Test' },
+        discounts: [{ label: '10% Off', type: 'percent', value: 10 }],
+        items: [{ name: 'Chair', qty: 1, unitPrice: 1000, taxRate: 18 }],
+      },
+    });
+    expect(q.status).toBe(201);
+    expect(q.data.subtotal).toBe(1000);
+    expect(q.data.discountAmount).toBe(100);
+    expect(q.data.taxAmount).toBe(162);
+    expect(q.data.totalAmount).toBe(1062);
+
+    const conv1 = await req(`/quotes/${q.data.id}/convert`, { method: 'POST' });
+    expect(conv1.status).toBe(201);
+
+    // Reopening converted quote status must fail with 409
+    const reopen = await req(`/quotes/${q.data.id}`, {
+      method: 'PATCH',
+      body: { status: 'draft' },
+    });
+    expect(reopen.status).toBe(409);
+
+    // Second conversion must also fail with 409
+    const conv2 = await req(`/quotes/${q.data.id}/convert`, { method: 'POST' });
+    expect(conv2.status).toBe(409);
+  });
+
+  it('excludes voided bill payments from customer ledger and rejects overpayments', async () => {
+    await req('/config', {
+      method: 'PUT',
+      body: { requirePaymentBeforeBill: false },
+    });
+
+    const cust = await req('/customers', {
+      method: 'POST',
+      body: { name: 'Ledger Customer' },
+    });
+
+    // Bill 1: 1000, paid 1000, then voided
+    const b1 = await req('/bills', {
+      method: 'POST',
+      body: {
+        customerId: cust.data.id,
+        customerSnapshot: { name: 'Ledger Customer' },
+        items: [{ name: 'Item A', qty: 1, unitPrice: 1000 }],
+      },
+    });
+    await req(`/bills/${b1.data.id}/finalize`, {
+      method: 'POST',
+      body: { paidAmount: 1000 },
+    });
+    await req(`/bills/${b1.data.id}/void`, { method: 'POST' });
+
+    // Bill 2: 900, finalized with 0 paid
+    const b2 = await req('/bills', {
+      method: 'POST',
+      body: {
+        customerId: cust.data.id,
+        customerSnapshot: { name: 'Ledger Customer' },
+        items: [{ name: 'Item B', qty: 1, unitPrice: 900 }],
+      },
+    });
+    await req(`/bills/${b2.data.id}/finalize`, {
+      method: 'POST',
+      body: { paidAmount: 0 },
+    });
+
+    // Customer must still owe 900
+    const ledger = await req(`/customers/${cust.data.id}/ledger`);
+    expect(ledger.status).toBe(200);
+    expect(ledger.data.totalBilled).toBe(900);
+    expect(ledger.data.totalPaid).toBe(0);
+    expect(ledger.data.outstandingBalance).toBe(900);
+
+    // Overpayment on finalize must be rejected with 422
+    const b3 = await req('/bills', {
+      method: 'POST',
+      body: {
+        customerId: cust.data.id,
+        customerSnapshot: { name: 'Ledger Customer' },
+        items: [{ name: 'Item C', qty: 1, unitPrice: 100 }],
+      },
+    });
+    const overFin = await req(`/bills/${b3.data.id}/finalize`, {
+      method: 'POST',
+      body: { paidAmount: 5000 },
+    });
+    expect(overFin.status).toBe(422);
+    expect(overFin.data.error.code).toBe('OVERPAYMENT');
+
+    // Overpayment on recordBillPayment must be rejected with 422
+    const overPay = await req(`/bills/${b2.data.id}/payments`, {
+      method: 'POST',
+      body: { amount: 950 },
+    });
+    expect(overPay.status).toBe(422);
+    expect(overPay.data.error.code).toBe('OVERPAYMENT');
+  });
+
+  it('aggregates duplicate item lines for stock check and restores stock on void even if tracking is later disabled', async () => {
+    await req('/config', {
+      method: 'PUT',
+      body: {
+        enableStockTracking: true,
+        allowNegativeStock: false,
+        requirePaymentBeforeBill: false,
+      },
+    });
+
+    const item = await req('/items', {
+      method: 'POST',
+      body: {
+        name: 'Oak Plank',
+        sellPrice: 500,
+        trackStock: true,
+        stockQty: 10,
+      },
+    });
+
+    // Two lines of 6 = 12 requested > 10 available -> 409 INSUFFICIENT_STOCK
+    const overBill = await req('/bills', {
+      method: 'POST',
+      body: {
+        customerSnapshot: { name: 'Stock Test' },
+        items: [
+          { itemId: item.data.id, name: 'Oak Plank', qty: 6, unitPrice: 500 },
+          { itemId: item.data.id, name: 'Oak Plank', qty: 6, unitPrice: 500 },
+        ],
+      },
+    });
+    const overFin = await req(`/bills/${overBill.data.id}/finalize`, {
+      method: 'POST',
+      body: { paidAmount: 0 },
+    });
+    expect(overFin.status).toBe(409);
+    expect(overFin.data.error.code).toBe('INSUFFICIENT_STOCK');
+
+    // Valid bill of 4 -> stock becomes 6
+    const validBill = await req('/bills', {
+      method: 'POST',
+      body: {
+        customerSnapshot: { name: 'Stock Test' },
+        items: [
+          { itemId: item.data.id, name: 'Oak Plank', qty: 4, unitPrice: 500 },
+        ],
+      },
+    });
+    await req(`/bills/${validBill.data.id}/finalize`, {
+      method: 'POST',
+      body: { paidAmount: 2000 },
+    });
+
+    // Turn stock tracking OFF, then void bill -> stock must still restore to 10
+    await req('/config', {
+      method: 'PUT',
+      body: { enableStockTracking: false },
+    });
+    await req(`/bills/${validBill.data.id}/void`, { method: 'POST' });
+
+    const itemsAfter = await req('/items');
+    const updatedItem = itemsAfter.data.items.find(
+      (i: any) => i.id === item.data.id,
+    );
+    expect(updatedItem.stockQty).toBe(10);
+  });
+
+  it('handles concurrent quote creation, >100 bills in summary, date-range inclusivity, and expired/public quotes', async () => {
+    await req('/config', {
+      method: 'PUT',
+      body: { enableStockTracking: true, requirePaymentBeforeBill: false },
+    });
+
+    // 1. Concurrent quote creation (6 simultaneous requests -> all succeed with unique numbers)
+    const concurrentQuotes = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        req('/quotes', {
+          method: 'POST',
+          body: {
+            customerSnapshot: { name: `Concurrent ${i}` },
+            items: [{ name: 'Chair', qty: 1, unitPrice: 100 }],
+          },
+        }),
+      ),
+    );
+    expect(concurrentQuotes.every((r) => r.status === 201)).toBe(true);
+    const quoteNumbers = new Set(
+      concurrentQuotes.map((r) => r.data.quoteNumber),
+    );
+    expect(quoteNumbers.size).toBe(6);
+
+    // 2. Expired quote cannot be accepted, and public link hides stock levels
+    const item = await req('/items', {
+      method: 'POST',
+      body: { name: 'Limited Vase', sellPrice: 200, trackStock: true, stockQty: 1 },
+    });
+    const expiredQuote = await req('/quotes', {
+      method: 'POST',
+      body: {
+        customerSnapshot: { name: 'Late Customer' },
+        validUntil: '2020-01-01T00:00:00.000Z',
+        items: [{ itemId: item.data.id, name: 'Limited Vase', qty: 5, unitPrice: 200 }],
+      },
+    });
+    const pubExpired = await req(`/public/quotes/${expiredQuote.data.shareToken}`);
+    expect(pubExpired.status).toBe(200);
+    expect(pubExpired.data.quote.lowStockWarnings).toBeUndefined();
+
+    const acceptExpired = await req(
+      `/public/quotes/${expiredQuote.data.shareToken}/accept`,
+      { method: 'POST' },
+    );
+    expect(acceptExpired.status).toBe(409);
+    expect(acceptExpired.data.error.code).toBe('QUOTE_EXPIRED');
+
+    // 3. Summary with > 100 bills (tests D1 100-param limit) and YYYY-MM-DD 'to' inclusivity
+    for (let i = 0; i < 105; i += 1) {
+      const b = await req('/bills', {
+        method: 'POST',
+        body: {
+          customerSnapshot: { name: `Bulk ${i}` },
+          items: [{ name: 'Item', qty: 1, unitPrice: 10 }],
+        },
+      });
+      await req(`/bills/${b.data.id}/finalize`, {
+        method: 'POST',
+        body: { paidAmount: 10 },
+      });
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const summaryRes = await req(`/summary?from=${today}&to=${today}`);
+    expect(summaryRes.status).toBe(200);
+    expect(summaryRes.data.bills.totalBilled).toBe(1050);
+    expect(summaryRes.data.bills.totalCollected).toBe(1050);
+    expect(summaryRes.data.bills.outstandingReceivables).toBe(0);
   });
 });

@@ -59,15 +59,25 @@ describe('@billcraft/core math & helpers', () => {
       'gst',
     );
     expect(res.subtotal).toBe(1200);
-    expect(res.taxAmount).toBe(204);
+    expect(res.taxAmount).toBe(187);
     expect(res.discountAmount).toBe(100);
-    expect(res.totalAmount).toBe(1304);
+    expect(res.totalAmount).toBe(1287);
+
+    // Exact GST-after-discount check: 1000 - 10% (100) = 900 taxable * 18% = 162
+    const gstAfterDiscount = calculateDocumentTotals(
+      [{ qty: 1, unitPrice: 1000, taxRate: 18 }],
+      100,
+      'gst',
+    );
+    expect(gstAfterDiscount.taxAmount).toBe(162);
+    expect(gstAfterDiscount.totalAmount).toBe(1062);
 
     const clamped = calculateDocumentTotals(
-      [{ qty: 1, unitPrice: 50, taxRate: 0 }],
+      [{ qty: 1, unitPrice: 50, taxRate: 18 }],
       100,
       'flat',
     );
+    expect(clamped.taxAmount).toBe(0);
     expect(clamped.totalAmount).toBe(0);
   });
 
@@ -114,6 +124,11 @@ describe('@billcraft/core math & helpers', () => {
     expect(breakdown.billPaid).toBe(700.5);
     expect(breakdown.totalPaid).toBe(1200.5);
     expect(breakdown.balanceDue).toBe(299.5);
+    expect(breakdown.overpaidAmount).toBe(0);
+
+    const overpaid = computePaymentBreakdown(1000, payments);
+    expect(overpaid.balanceDue).toBe(0);
+    expect(overpaid.overpaidAmount).toBe(200.5);
   });
 
   it('formats document numbers and builds UPI URIs', () => {
@@ -194,5 +209,194 @@ describe('@billcraft/core schemas', () => {
   it('rejects zero stock adjustment', () => {
     expect(adjustStockSchema.safeParse({ deltaQty: 0 }).success).toBe(false);
     expect(adjustStockSchema.safeParse({ deltaQty: 10, reason: 'restock' }).success).toBe(true);
+  });
+});
+
+import {
+  createBillSchema,
+  createQuoteSchema,
+  documentLineItemInputSchema,
+} from '../index.js';
+
+describe('@billcraft/core money & validation edge cases', () => {
+  it('avoids IEEE-754 floating point drift when rounding money', () => {
+    expect(roundMoney(0.1 + 0.2)).toBe(0.3);
+    expect(roundMoney(19.99 * 3)).toBe(59.97);
+    expect(roundMoney(0.004)).toBe(0);
+    expect(roundMoney(0.005)).toBe(0.01);
+    expect(roundMoney(2.675)).toBe(2.68);
+  });
+
+  it('allocates proportional discount across heterogeneous tax rates with remainder penny on last positive line', () => {
+    // 3 equal lines of 100 each (subtotal 300), discount 100:
+    // Line 0: 33.33 discount -> 66.67 taxable * 18% = 12.00
+    // Line 1: 33.33 discount -> 66.67 taxable * 12% = 8.00
+    // Line 2 (last positive): 100 - 66.66 = 33.34 discount -> 66.66 taxable * 5% = 3.33
+    const res = calculateDocumentTotals(
+      [
+        { qty: 1, unitPrice: 100, taxRate: 18 },
+        { qty: 1, unitPrice: 100, taxRate: 12 },
+        { qty: 1, unitPrice: 100, taxRate: 5 },
+      ],
+      100,
+      'gst',
+    );
+    expect(res.subtotal).toBe(300);
+    expect(res.discountAmount).toBe(100);
+    expect(res.taxAmount).toBe(23.33);
+    expect(res.totalAmount).toBe(223.33);
+  });
+
+  it('skips zero-price lines during discount allocation and handles zero-subtotal documents', () => {
+    const withFreeItem = calculateDocumentTotals(
+      [
+        { qty: 1, unitPrice: 200, taxRate: 18 },
+        { qty: 1, unitPrice: 0, taxRate: 18 },
+      ],
+      50,
+      'flat',
+    );
+    // 200 - 50 = 150 taxable * 18% = 27
+    expect(withFreeItem.subtotal).toBe(200);
+    expect(withFreeItem.taxAmount).toBe(27);
+    expect(withFreeItem.totalAmount).toBe(177);
+
+    const zeroSubtotal = calculateDocumentTotals(
+      [{ qty: 2, unitPrice: 0, taxRate: 18 }],
+      10,
+      'gst',
+    );
+    expect(zeroSubtotal.subtotal).toBe(0);
+    expect(zeroSubtotal.taxAmount).toBe(0);
+    expect(zeroSubtotal.totalAmount).toBe(0);
+  });
+
+  it('treats negative discountAmount as 0 and ignores tax when taxMode is none', () => {
+    const res = calculateDocumentTotals(
+      [{ qty: 2, unitPrice: 250, taxRate: 18 }],
+      -50,
+      'none',
+    );
+    expect(res.discountAmount).toBe(0);
+    expect(res.taxAmount).toBe(0);
+    expect(res.totalAmount).toBe(500);
+  });
+
+  it('clamps percentage discounts to [0, 100] and flat discounts to >= 0 in resolveDiscounts', () => {
+    const res = resolveDiscounts(1000, [
+      { id: 'd1', label: 'Over 100%', type: 'percent', value: 150 },
+      { label: 'Negative flat', type: 'flat', value: -200 },
+      { label: 'Valid flat', type: 'flat', value: 75.555 },
+    ]);
+    expect(res.discounts[0]?.amount).toBe(1000);
+    expect(res.discounts[1]?.amount).toBe(0);
+    expect(res.discounts[2]?.amount).toBe(75.56);
+    expect(res.totalDiscount).toBe(1075.56);
+
+    expect(resolveDiscounts(1000, [])).toEqual({
+      totalDiscount: 0,
+      discounts: [],
+    });
+  });
+
+  it('computes payment breakdown with empty payments and fractional amounts', () => {
+    expect(computePaymentBreakdown(500, [])).toEqual({
+      tokenPaid: 0,
+      billPaid: 0,
+      totalPaid: 0,
+      balanceDue: 500,
+      overpaidAmount: 0,
+      payments: [],
+    });
+
+    const p: Payment[] = [
+      {
+        id: 'p1',
+        quoteId: 'q1',
+        billId: 'b1',
+        amount: 33.33,
+        paymentMethod: 'cash',
+        transactionRef: '',
+        notes: '',
+        isTokenAdvance: true,
+        paidAt: '2026-12-01T00:00:00.000Z',
+        createdAt: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        id: 'p2',
+        quoteId: null,
+        billId: 'b1',
+        amount: 66.67,
+        paymentMethod: 'upi',
+        transactionRef: '',
+        notes: '',
+        isTokenAdvance: false,
+        paidAt: '2026-12-02T00:00:00.000Z',
+        createdAt: '2026-12-02T00:00:00.000Z',
+      },
+    ];
+    const exact = computePaymentBreakdown(100, p);
+    expect(exact.totalPaid).toBe(100);
+    expect(exact.balanceDue).toBe(0);
+    expect(exact.overpaidAmount).toBe(0);
+  });
+
+  it('builds UPI URI without optional note and with custom currency', () => {
+    const uri = buildUpiUri({
+      upiId: 'shop@okaxis',
+      payeeName: 'Shop',
+      amount: 99.996,
+      currency: 'USD',
+    });
+    expect(uri).toContain('am=100.00');
+    expect(uri).toContain('cu=USD');
+    expect(uri).not.toContain('tn=');
+  });
+
+  it('enforces money & line-item validation boundaries in Zod schemas', () => {
+    expect(recordPaymentSchema.safeParse({ amount: -10 }).success).toBe(false);
+    expect(
+      recordPaymentSchema.safeParse({ amount: 10, paymentMethod: 'crypto' })
+        .success,
+    ).toBe(false);
+
+    expect(finalizeBillSchema.safeParse({ paidAmount: -1 }).success).toBe(false);
+
+    expect(
+      documentLineItemInputSchema.safeParse({
+        name: 'Item',
+        qty: 0,
+        unitPrice: 100,
+      }).success,
+    ).toBe(false);
+    expect(
+      documentLineItemInputSchema.safeParse({
+        name: 'Item',
+        qty: 1,
+        unitPrice: -5,
+      }).success,
+    ).toBe(false);
+    expect(
+      documentLineItemInputSchema.safeParse({
+        name: 'Item',
+        qty: 1,
+        unitPrice: 10,
+        taxRate: 105,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createQuoteSchema.safeParse({
+        customerSnapshot: { name: 'A' },
+        items: [],
+      }).success,
+    ).toBe(false);
+    expect(
+      createBillSchema.safeParse({
+        customerSnapshot: { name: 'A' },
+        discountAmount: -5,
+        items: [{ name: 'Item', qty: 1, unitPrice: 10 }],
+      }).success,
+    ).toBe(false);
   });
 });
