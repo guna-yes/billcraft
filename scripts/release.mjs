@@ -91,12 +91,12 @@ function main() {
   const branch = run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
     capture: true,
   }).trim();
-  if (branch === 'HEAD') {
+  if (branch === 'HEAD' && !dryRun) {
     throw new Error('Detached HEAD detected. Checkout a branch (e.g. main) before releasing.');
   }
 
   const existingTag = run('git', ['tag', '-l', tagName], { capture: true }).trim();
-  if (existingTag) {
+  if (existingTag && !dryRun) {
     throw new Error(`Tag ${tagName} already exists locally.`);
   }
 

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -39,12 +40,19 @@ describe('release script helpers', () => {
   });
 
   it('prints release plan in --dry-run mode without modifying files', () => {
+    const currentVersion = JSON.parse(
+      readFileSync(resolve(ROOT_DIR, 'packages/ui/package.json'), 'utf8'),
+    ).version;
+    const expectedNext = bumpSemver(currentVersion, 'patch');
+
     const output = execFileSync(
       process.execPath,
       [SCRIPT_PATH, 'patch', '--dry-run'],
       { cwd: ROOT_DIR, encoding: 'utf8' },
     );
-    expect(output).toContain('Release plan: 0.1.1 -> 0.1.2 (tag v0.1.2');
+    expect(output).toContain(
+      `Release plan: ${currentVersion} -> ${expectedNext} (tag v${expectedNext}`,
+    );
     expect(output).toContain('[dry-run]');
   });
 });
