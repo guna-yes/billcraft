@@ -12,6 +12,7 @@
     "pack:all": "npm run build && mkdir -p dist-tarballs && npm pack -w @guna-yes/billcraft-core -w @guna-yes/billcraft-adapter-d1 -w @guna-yes/billcraft-backend -w @guna-yes/billcraft-ui --pack-destination ./dist-tarballs",
     "publish:gh": "npm run build && npm publish -w @guna-yes/billcraft-core -w @guna-yes/billcraft-adapter-d1 -w @guna-yes/billcraft-backend -w @guna-yes/billcraft-ui",
     "provision": "node scripts/provision-instance.mjs",
+    "release": "node scripts/release.mjs",
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },

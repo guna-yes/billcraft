@@ -341,6 +341,54 @@ export const billcraftStyles = css`
     font-size: 0.85rem;
   }
 
+  .pagination-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--bc-border);
+  }
+
+  .pagination-meta {
+    font-size: 0.82rem;
+    color: var(--bc-muted);
+  }
+
+  .pagination-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .pagination-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pagination-page {
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--bc-text);
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+
+  .pagination-select {
+    width: auto;
+    padding: 6px 8px;
+    font-size: 0.82rem;
+  }
+
+  .pagination-btn {
+    padding: 6px 10px;
+    font-size: 0.82rem;
+  }
+
   .qr-box {
     display: flex;
     align-items: center;
@@ -428,6 +476,16 @@ export const billcraftStyles = css`
     .qr-box {
       flex-direction: column;
       align-items: flex-start;
+    }
+
+    .pagination-bar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+
+    .pagination-actions {
+      justify-content: space-between;
     }
 
     .editor-line-card {

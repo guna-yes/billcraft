@@ -472,6 +472,40 @@ export async function generateDocumentPdf(params: {
   return pdf.output('blob');
 }
 
+export interface BillcraftPdfEventDetail {
+  blob: Blob;
+  filename: string;
+  title: string;
+  kind?: 'quote' | 'bill';
+}
+
+export async function emitPdfOrDownload(
+  host: EventTarget,
+  detail: {
+    blob: Blob;
+    filename: string;
+    title?: string;
+    kind?: 'quote' | 'bill';
+  },
+): Promise<void> {
+  const resolvedTitle = detail.title ?? detail.filename;
+  const event = new CustomEvent<BillcraftPdfEventDetail>('billcraft-pdf', {
+    detail: {
+      blob: detail.blob,
+      filename: detail.filename,
+      title: resolvedTitle,
+      ...(detail.kind ? { kind: detail.kind } : {}),
+    },
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+
+  if (host.dispatchEvent(event)) {
+    await downloadOrSharePdf(detail.blob, detail.filename, resolvedTitle);
+  }
+}
+
 export async function downloadOrSharePdf(
   blob: Blob,
   filename: string,

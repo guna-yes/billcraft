@@ -6,7 +6,7 @@ import {
   type PublicBusinessInfo,
 } from '../client/billcraft-client.js';
 import {
-  downloadOrSharePdf,
+  emitPdfOrDownload,
   generateDocumentPdf,
   generateUpiQrDataUrl,
 } from '../pdf/document-pdf.js';
@@ -92,7 +92,12 @@ export class BillcraftPublicView extends LitElement {
         this.kind === 'quote'
           ? (this.doc as QuoteWithDetails).quoteNumber
           : ((this.doc as BillWithDetails).billNumber ?? 'DRAFT');
-      await downloadOrSharePdf(blob, `${num}.pdf`, num);
+      await emitPdfOrDownload(this, {
+        blob,
+        filename: `${num}.pdf`,
+        title: num,
+        kind: this.kind,
+      });
     } finally {
       this.busy = false;
     }

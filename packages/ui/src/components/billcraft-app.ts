@@ -25,7 +25,8 @@ import {
   BillcraftClient,
   type PublicBusinessInfo,
 } from '../client/billcraft-client.js';
-import { downloadOrSharePdf, generateDocumentPdf } from '../pdf/document-pdf.js';
+import { emitPdfOrDownload, generateDocumentPdf } from '../pdf/document-pdf.js';
+import { getPaginationInfo } from './pagination.js';
 import { renderMonthlyBarChart, renderPieChart } from './dashboard-charts.js';
 import { billcraftStyles } from './styles.js';
 
@@ -622,7 +623,12 @@ export class BillcraftApp extends LitElement {
       kind === 'quote'
         ? (doc as QuoteWithDetails).quoteNumber
         : ((doc as BillWithDetails).billNumber ?? 'DRAFT');
-    await downloadOrSharePdf(blob, `${num}.pdf`, num);
+    await emitPdfOrDownload(this, {
+      blob,
+      filename: `${num}.pdf`,
+      title: num,
+      kind,
+    });
   }
 
   private emitShareEvent(kind: 'quote' | 'bill', shareToken: string) {
@@ -974,7 +980,12 @@ export class BillcraftApp extends LitElement {
                     doc,
                     business: biz,
                   });
-                  await downloadOrSharePdf(blob, `sample-${template}.pdf`);
+                  await emitPdfOrDownload(this, {
+                    blob,
+                    filename: `sample-${template}.pdf`,
+                    title: `sample-${template}`,
+                    kind: this.previewLayoutKind as 'quote' | 'bill',
+                  });
                 }}
               >
                 Download Sample PDF
@@ -1809,6 +1820,85 @@ export class BillcraftApp extends LitElement {
     `;
   }
 
+  private renderPaginationBar(opts: {
+    page: number;
+    totalPages: number;
+    total: number;
+    limit: number;
+    onPageChange: (nextPage: number) => void;
+    onLimitChange: (nextLimit: number) => void;
+    onClearFilters?: () => void;
+  }) {
+    const info = getPaginationInfo(
+      opts.page,
+      opts.limit,
+      opts.total,
+      opts.totalPages,
+    );
+
+    return html`
+      <nav class="pagination-bar" aria-label="Pagination">
+        <span class="pagination-meta">
+          ${info.total === 0
+            ? '0 results'
+            : `Showing ${info.start}–${info.end} of ${info.total}`}
+        </span>
+        <div class="pagination-actions">
+          ${opts.onClearFilters
+            ? html`<button
+                type="button"
+                class="pagination-btn"
+                @click=${opts.onClearFilters}
+              >
+                Clear Filters
+              </button>`
+            : ''}
+          ${info.total > 0
+            ? html`<select
+                class="pagination-select"
+                aria-label="Rows per page"
+                .value=${String(opts.limit)}
+                @change=${(e: Event) =>
+                  opts.onLimitChange(
+                    Number((e.target as HTMLSelectElement).value),
+                  )}
+              >
+                <option value="10">10 / page</option>
+                <option value="20">20 / page</option>
+                <option value="50">50 / page</option>
+              </select>`
+            : ''}
+          ${info.showControls
+            ? html`<div class="pagination-controls">
+                <button
+                  type="button"
+                  class="pagination-btn"
+                  aria-label="Previous page"
+                  ?disabled=${!info.hasPrev}
+                  @click=${() => opts.onPageChange(Math.max(1, info.page - 1))}
+                >
+                  ‹ Prev
+                </button>
+                <span class="pagination-page">
+                  Page ${info.page} of ${info.totalPages}
+                </span>
+                <button
+                  type="button"
+                  class="pagination-btn"
+                  aria-label="Next page"
+                  ?disabled=${!info.hasNext}
+                  @click=${() =>
+                    opts.onPageChange(Math.min(info.totalPages, info.page + 1))}
+                >
+                  Next ›
+                </button>
+              </div>`
+            : ''}
+        </div>
+      </nav>
+    `;
+  }
+
   private renderQuotes() {
     if (this.editorMode === 'quote') return this.renderEditor();
     const cur = this.config?.currency ?? 'INR';
@@ -2074,60 +2164,32 @@ export class BillcraftApp extends LitElement {
           </tbody>
         </table>
 
-        <div class="between" style="margin-top:12px">
-          <div class="row">
-            <button
-              ?disabled=${this.quotePage <= 1}
-              @click=${() => {
-                this.quotePage = Math.max(1, this.quotePage - 1);
-                void this.reloadQuotes();
-              }}
-            >
-              Prev
-            </button>
-            <span class="muted">
-              Page ${this.quotePage} of ${this.quoteTotalPages} (${this.quoteTotal} total)
-            </span>
-            <button
-              ?disabled=${this.quotePage >= this.quoteTotalPages}
-              @click=${() => {
-                this.quotePage = Math.min(this.quoteTotalPages, this.quotePage + 1);
-                void this.reloadQuotes();
-              }}
-            >
-              Next
-            </button>
-          </div>
-          <div class="row">
-            <select
-              style="width:auto"
-              .value=${String(this.quoteLimit)}
-              @change=${(e: Event) => {
-                this.quoteLimit = Number((e.target as HTMLSelectElement).value);
-                this.quotePage = 1;
-                void this.reloadQuotes();
-              }}
-            >
-              <option value="10">10 / page</option>
-              <option value="20">20 / page</option>
-              <option value="50">50 / page</option>
-            </select>
-            ${this.quoteSearch || this.quoteStatus || this.quoteFrom || this.quoteTo
-              ? html`<button
-                  @click=${() => {
-                    this.quoteSearch = '';
-                    this.quoteStatus = '';
-                    this.quoteFrom = '';
-                    this.quoteTo = '';
-                    this.quotePage = 1;
-                    void this.reloadQuotes();
-                  }}
-                >
-                  Clear Filters
-                </button>`
-              : ''}
-          </div>
-        </div>
+        ${this.renderPaginationBar({
+          page: this.quotePage,
+          totalPages: this.quoteTotalPages,
+          total: this.quoteTotal,
+          limit: this.quoteLimit,
+          onPageChange: (nextPage) => {
+            this.quotePage = nextPage;
+            void this.reloadQuotes();
+          },
+          onLimitChange: (nextLimit) => {
+            this.quoteLimit = nextLimit;
+            this.quotePage = 1;
+            void this.reloadQuotes();
+          },
+          onClearFilters:
+            this.quoteSearch || this.quoteStatus || this.quoteFrom || this.quoteTo
+              ? () => {
+                  this.quoteSearch = '';
+                  this.quoteStatus = '';
+                  this.quoteFrom = '';
+                  this.quoteTo = '';
+                  this.quotePage = 1;
+                  void this.reloadQuotes();
+                }
+              : undefined,
+        })}
       </div>
     `;
   }
@@ -2413,60 +2475,32 @@ export class BillcraftApp extends LitElement {
           </tbody>
         </table>
 
-        <div class="between" style="margin-top:12px">
-          <div class="row">
-            <button
-              ?disabled=${this.billPage <= 1}
-              @click=${() => {
-                this.billPage = Math.max(1, this.billPage - 1);
-                void this.reloadBills();
-              }}
-            >
-              Prev
-            </button>
-            <span class="muted">
-              Page ${this.billPage} of ${this.billTotalPages} (${this.billTotal} total)
-            </span>
-            <button
-              ?disabled=${this.billPage >= this.billTotalPages}
-              @click=${() => {
-                this.billPage = Math.min(this.billTotalPages, this.billPage + 1);
-                void this.reloadBills();
-              }}
-            >
-              Next
-            </button>
-          </div>
-          <div class="row">
-            <select
-              style="width:auto"
-              .value=${String(this.billLimit)}
-              @change=${(e: Event) => {
-                this.billLimit = Number((e.target as HTMLSelectElement).value);
-                this.billPage = 1;
-                void this.reloadBills();
-              }}
-            >
-              <option value="10">10 / page</option>
-              <option value="20">20 / page</option>
-              <option value="50">50 / page</option>
-            </select>
-            ${this.billSearch || this.billStatus || this.billFrom || this.billTo
-              ? html`<button
-                  @click=${() => {
-                    this.billSearch = '';
-                    this.billStatus = '';
-                    this.billFrom = '';
-                    this.billTo = '';
-                    this.billPage = 1;
-                    void this.reloadBills();
-                  }}
-                >
-                  Clear Filters
-                </button>`
-              : ''}
-          </div>
-        </div>
+        ${this.renderPaginationBar({
+          page: this.billPage,
+          totalPages: this.billTotalPages,
+          total: this.billTotal,
+          limit: this.billLimit,
+          onPageChange: (nextPage) => {
+            this.billPage = nextPage;
+            void this.reloadBills();
+          },
+          onLimitChange: (nextLimit) => {
+            this.billLimit = nextLimit;
+            this.billPage = 1;
+            void this.reloadBills();
+          },
+          onClearFilters:
+            this.billSearch || this.billStatus || this.billFrom || this.billTo
+              ? () => {
+                  this.billSearch = '';
+                  this.billStatus = '';
+                  this.billFrom = '';
+                  this.billTo = '';
+                  this.billPage = 1;
+                  void this.reloadBills();
+                }
+              : undefined,
+        })}
       </div>
     `;
   }
@@ -2634,44 +2668,30 @@ export class BillcraftApp extends LitElement {
             )}
           </tbody>
         </table>
-        <div class="between" style="margin-top:12px">
-          <div class="row">
-            <button
-              ?disabled=${this.itemPage <= 1}
-              @click=${() => {
-                this.itemPage = Math.max(1, this.itemPage - 1);
-                void this.reloadItems();
-              }}
-            >
-              Prev
-            </button>
-            <span class="muted">
-              Page ${this.itemPage} of ${this.itemTotalPages} (${this.itemTotal} total)
-            </span>
-            <button
-              ?disabled=${this.itemPage >= this.itemTotalPages}
-              @click=${() => {
-                this.itemPage = Math.min(this.itemTotalPages, this.itemPage + 1);
-                void this.reloadItems();
-              }}
-            >
-              Next
-            </button>
-          </div>
-          <select
-            style="width:auto"
-            .value=${String(this.itemLimit)}
-            @change=${(e: Event) => {
-              this.itemLimit = Number((e.target as HTMLSelectElement).value);
-              this.itemPage = 1;
-              void this.reloadItems();
-            }}
-          >
-            <option value="10">10 / page</option>
-            <option value="20">20 / page</option>
-            <option value="50">50 / page</option>
-          </select>
-        </div>
+        ${this.renderPaginationBar({
+          page: this.itemPage,
+          totalPages: this.itemTotalPages,
+          total: this.itemTotal,
+          limit: this.itemLimit,
+          onPageChange: (nextPage) => {
+            this.itemPage = nextPage;
+            void this.reloadItems();
+          },
+          onLimitChange: (nextLimit) => {
+            this.itemLimit = nextLimit;
+            this.itemPage = 1;
+            void this.reloadItems();
+          },
+          onClearFilters:
+            this.itemSearch || this.itemCategoryFilter
+              ? () => {
+                  this.itemSearch = '';
+                  this.itemCategoryFilter = '';
+                  this.itemPage = 1;
+                  void this.reloadItems();
+                }
+              : undefined,
+        })}
       </div>
     `;
   }
@@ -2761,44 +2781,28 @@ export class BillcraftApp extends LitElement {
             )}
           </tbody>
         </table>
-        <div class="between" style="margin-top:12px">
-          <div class="row">
-            <button
-              ?disabled=${this.custPage <= 1}
-              @click=${() => {
-                this.custPage = Math.max(1, this.custPage - 1);
+        ${this.renderPaginationBar({
+          page: this.custPage,
+          totalPages: this.custTotalPages,
+          total: this.custTotal,
+          limit: this.custLimit,
+          onPageChange: (nextPage) => {
+            this.custPage = nextPage;
+            void this.reloadCustomers();
+          },
+          onLimitChange: (nextLimit) => {
+            this.custLimit = nextLimit;
+            this.custPage = 1;
+            void this.reloadCustomers();
+          },
+          onClearFilters: this.custSearch
+            ? () => {
+                this.custSearch = '';
+                this.custPage = 1;
                 void this.reloadCustomers();
-              }}
-            >
-              Prev
-            </button>
-            <span class="muted">
-              Page ${this.custPage} of ${this.custTotalPages} (${this.custTotal} total)
-            </span>
-            <button
-              ?disabled=${this.custPage >= this.custTotalPages}
-              @click=${() => {
-                this.custPage = Math.min(this.custTotalPages, this.custPage + 1);
-                void this.reloadCustomers();
-              }}
-            >
-              Next
-            </button>
-          </div>
-          <select
-            style="width:auto"
-            .value=${String(this.custLimit)}
-            @change=${(e: Event) => {
-              this.custLimit = Number((e.target as HTMLSelectElement).value);
-              this.custPage = 1;
-              void this.reloadCustomers();
-            }}
-          >
-            <option value="10">10 / page</option>
-            <option value="20">20 / page</option>
-            <option value="50">50 / page</option>
-          </select>
-        </div>
+              }
+            : undefined,
+        })}
       </div>
     `;
   }
