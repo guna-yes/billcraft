@@ -73,7 +73,7 @@ All money values use standard decimal numbers (`REAL`, rounded to 2 decimal plac
      4. Sets Bill status to `paid` (if `balance_due === 0`) or `partially_paid`.
 6. **Final Bill Payment Breakdown & Voiding:**
    * `GET /bills/:id` returns the full chronological `payments` array (showing **when** and **how much** token/bill amount was paid, including dates, method, and transaction ref) plus `token_paid`, `bill_paid`, `total_paid`, and `balance_due`.
-   * `POST /bills/:id/void` reverses stock via `stock_movements` (`bill_void`) if stock was tracked and the bill was finalized.
+   * `POST /bills/:id/void` (shown as **Discard** in the UI) reverses recorded stock movements and reopens the source quote with its token payments.
 7. **Dashboard Summary (`GET /summary?from=&to=`):**
    * Date-range filtered summary returning:
      * **Quotes:** Count, total value, status breakdown, Quote → Bill conversion rate (%).
@@ -96,7 +96,15 @@ All money values use standard decimal numbers (`REAL`, rounded to 2 decimal plac
 
 ---
 
-## 5. Phased Execution & Verification Plan
+## 5. Local Run & Debug
+
+- Run from the repo root (Node 24): `dev:api` (8787, debugger 9230, local D1), `dev:ui` (5175), `prod:ui` and `prod:logs` (**live** `crk-homes`). VS Code entries are in `.vscode/launch.json`; `ALL: DEV` / `ALL: PROD` are in `Personal Projects.code-workspace`.
+- `dev:api` and `dev:ui` alias the packages to `src/`, so no rebuild is needed. Vitest still uses `dist/`: run `npm run build` before testing package changes.
+- `crk-admin` installs the published `@guna-yes/billcraft-ui`, so UI changes reach it only after a release and a version bump.
+
+---
+
+## 6. Phased Execution & Verification Plan
 
 | Phase | Scope | Verification |
 | :--- | :--- | :--- |

@@ -27,7 +27,8 @@
     "dist"
   ],
   "scripts": {
-    "dev": "vite --port 5173",
+    "dev": "vite",
+    "prod": "BILLCRAFT_INSTANCE=crk-homes vite",
     "build": "tsc -p tsconfig.json --emitDeclarationOnly && vite build --config vite.lib.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

@@ -8,6 +8,18 @@ const shareTokenInput = document.getElementById('shareToken') as HTMLInputElemen
 const applyBtn = document.getElementById('applyBtn') as HTMLButtonElement;
 const mount = document.getElementById('mount') as HTMLDivElement;
 
+// Filled in by vite.config.ts: local API by default, a live client with BILLCRAFT_INSTANCE.
+declare const __BILLCRAFT_PREVIEW__: { instance: string; apiUrl: string; apiKey: string };
+const preview = __BILLCRAFT_PREVIEW__;
+apiUrlInput.value = preview.apiUrl;
+apiKeyInput.value = preview.apiKey;
+if (preview.instance) {
+  document.title = `LIVE ${preview.instance} - Billcraft`;
+  const bar = document.querySelector('.dev-bar') as HTMLElement;
+  bar.style.background = '#991b1b';
+  bar.querySelector('strong')!.textContent = `LIVE DATA: ${preview.instance}`;
+}
+
 function renderMount() {
   const apiUrl = apiUrlInput.value.trim();
   const apiKey = apiKeyInput.value.trim();

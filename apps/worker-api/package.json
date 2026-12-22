@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "CI=true npm run db:migrate:local && wrangler dev --port 8787 --inspector-port 9230 --alias @guna-yes/billcraft-core:../../packages/core/src/index.ts --alias @guna-yes/billcraft-backend:../../packages/backend/src/index.ts --alias @guna-yes/billcraft-adapter-d1:../../packages/adapter-d1/src/index.ts",
+    "prod:logs": "wrangler tail --config ../../instances/crk-homes/wrangler.jsonc",
     "deploy": "wrangler deploy",
     "deploy:prod": "wrangler deploy --env production",
     "typecheck": "tsc -p tsconfig.json --noEmit",

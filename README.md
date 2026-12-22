@@ -56,6 +56,19 @@ app.route(
 export default app;
 ```
 
+## Run & Debug Locally
+
+Open `Personal Projects.code-workspace` (or this folder) in VS Code and pick an entry in **Run and Debug**.
+
+| Command | What it runs | Data |
+|---|---|---|
+| `npm run dev:api` | Worker on `localhost:8787`, reloads on package changes (debugger on 9230) | Local D1 |
+| `npm run dev:ui` | UI preview on `localhost:5175` | Local API |
+| `npm run prod:ui` | UI preview with a red **LIVE DATA** bar | **Live** `crk-homes` Worker |
+| `npm run prod:logs` | Streams live Worker logs (read-only) | **Live** `crk-homes` Worker |
+
+`prod:*` needs `instances/crk-homes/` on this machine; `prod:logs` also needs `npx wrangler login`.
+
 ## Publishing & Packing
 
 - **GitHub Actions (recommended):** Push a version tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) or run the **Publish Packages to GitHub Packages** workflow manually.
