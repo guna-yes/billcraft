@@ -44,6 +44,38 @@ export function bumpSemver(current, target = 'patch') {
   return next;
 }
 
+const INTERNAL_PKG_PREFIX = '@guna-yes/billcraft-';
+
+/** Update version and internal @guna-yes/billcraft-* dependency ranges in a manifest object. */
+export function updateManifestVersion(manifest, nextVersion) {
+  manifest.version = nextVersion;
+  for (const field of ['dependencies', 'devDependencies']) {
+    const deps = manifest[field];
+    if (!deps || typeof deps !== 'object') continue;
+    for (const name of Object.keys(deps)) {
+      if (name.startsWith(INTERNAL_PKG_PREFIX)) {
+        deps[name] = `^${nextVersion}`;
+      }
+    }
+  }
+  return manifest;
+}
+
+/** Update workspace package entries inside package-lock.json without hitting npm registry. */
+export function updateLockfileWorkspaces(lockfile, workspacePaths, nextVersion) {
+  if (!lockfile.packages || typeof lockfile.packages !== 'object') {
+    throw new Error('Invalid package-lock.json: missing packages map.');
+  }
+  for (const relPath of workspacePaths) {
+    const entry = lockfile.packages[relPath];
+    if (!entry) {
+      throw new Error(`Missing workspace entry "${relPath}" in package-lock.json.`);
+    }
+    updateManifestVersion(entry, nextVersion);
+  }
+  return lockfile;
+}
+
 /** Parse CLI arguments for the release script. */
 export function parseReleaseArgs(argv) {
   let target = 'patch';
@@ -116,11 +148,14 @@ function main() {
   for (const relPath of WORKSPACE_PACKAGE_PATHS) {
     const absPath = resolve(ROOT_DIR, relPath);
     const pkg = JSON.parse(readFileSync(absPath, 'utf8'));
-    pkg.version = nextVersion;
+    updateManifestVersion(pkg, nextVersion);
     writeFileSync(absPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
   }
 
-  run('npm', ['install', '--package-lock-only', '--ignore-scripts']);
+  const lockPath = resolve(ROOT_DIR, 'package-lock.json');
+  const lockfile = JSON.parse(readFileSync(lockPath, 'utf8'));
+  updateLockfileWorkspaces(lockfile, WORKSPACE_PACKAGE_PATHS, nextVersion);
+  writeFileSync(lockPath, `${JSON.stringify(lockfile, null, 2)}\n`, 'utf8');
 
   run('git', ['add', ...WORKSPACE_PACKAGE_PATHS, 'package-lock.json']);
   run('git', ['commit', '-m', `chore: release ${tagName}`]);

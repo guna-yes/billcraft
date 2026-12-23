@@ -3,7 +3,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { bumpSemver, parseReleaseArgs } from '../release.mjs';
+import {
+  bumpSemver,
+  parseReleaseArgs,
+  updateLockfileWorkspaces,
+  updateManifestVersion,
+} from '../release.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = resolve(__dirname, '../..');
@@ -54,5 +59,38 @@ describe('release script helpers', () => {
       `Release plan: ${currentVersion} -> ${expectedNext} (tag v${expectedNext}`,
     );
     expect(output).toContain('[dry-run]');
+  });
+
+  it('updates version and internal @guna-yes/billcraft-* ranges in manifests and lockfile', () => {
+    const pkg = updateManifestVersion(
+      {
+        name: '@guna-yes/billcraft-ui',
+        version: '0.1.3',
+        devDependencies: {
+          '@guna-yes/billcraft-core': '^0.1.0',
+          lit: '^3.2.1',
+        },
+      },
+      '1.0.0',
+    );
+    expect(pkg.version).toBe('1.0.0');
+    expect(pkg.devDependencies['@guna-yes/billcraft-core']).toBe('^1.0.0');
+    expect(pkg.devDependencies.lit).toBe('^3.2.1');
+
+    const lock = updateLockfileWorkspaces(
+      {
+        packages: {
+          'packages/ui': {
+            name: '@guna-yes/billcraft-ui',
+            version: '0.1.3',
+            devDependencies: { '@guna-yes/billcraft-core': '^0.1.0' },
+          },
+        },
+      },
+      ['packages/ui'],
+      '1.0.0',
+    );
+    expect(lock.packages['packages/ui'].version).toBe('1.0.0');
+    expect(lock.packages['packages/ui'].devDependencies['@guna-yes/billcraft-core']).toBe('^1.0.0');
   });
 });
