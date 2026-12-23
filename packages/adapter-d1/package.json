@@ -1,6 +1,6 @@
 {
   "name": "@guna-yes/billcraft-adapter-d1",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -28,6 +28,6 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@guna-yes/billcraft-core": "^1.0.1"
+    "@guna-yes/billcraft-core": "^1.0.2"
   }
 }

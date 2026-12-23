@@ -1,6 +1,6 @@
 {
   "name": "@guna-yes/billcraft-worker-api",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,10 +15,10 @@
     "secret:api-key": "wrangler secret put API_KEY --env production"
   },
   "dependencies": {
-    "@guna-yes/billcraft-adapter-d1": "^1.0.1",
-    "@guna-yes/billcraft-backend": "^1.0.1",
-    "@guna-yes/billcraft-core": "^1.0.1",
-    "@guna-yes/billcraft-ui": "^1.0.1",
+    "@guna-yes/billcraft-adapter-d1": "^1.0.2",
+    "@guna-yes/billcraft-backend": "^1.0.2",
+    "@guna-yes/billcraft-core": "^1.0.2",
+    "@guna-yes/billcraft-ui": "^1.0.2",
     "hono": "^4.6.16"
   },
   "devDependencies": {
