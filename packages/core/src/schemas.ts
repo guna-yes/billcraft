@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DOCUMENT_LAYOUT_TEMPLATES } from './types.js';
 
 export const taxModeSchema = z.enum(['none', 'flat', 'gst']);
 export const paymentMethodSchema = z.enum([
@@ -46,11 +47,7 @@ export const bankDetailsSchema = z.object({
   branch: z.string().optional(),
 });
 
-export const documentLayoutTemplateSchema = z.enum([
-  'classic',
-  'modern',
-  'compact',
-]);
+export const documentLayoutTemplateSchema = z.enum(DOCUMENT_LAYOUT_TEMPLATES);
 
 export const documentLayoutConfigSchema = z.object({
   quoteTemplate: documentLayoutTemplateSchema.optional(),
@@ -191,6 +188,18 @@ export const updateQuoteSchema = z.object({
   items: z.array(documentLineItemInputSchema).min(1).optional(),
 });
 
+/** `version` is the quote's `updatedAt` as the customer saw it. */
+export const acceptQuoteSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  version: z.string().min(1),
+});
+
+export const declineQuoteSchema = z.object({
+  name: z.string().trim().max(120).default(''),
+  reason: z.string().trim().max(500).default(''),
+  version: z.string().min(1),
+});
+
 export const createBillSchema = z.object({
   customerId: z.string().min(1).nullable().optional(),
   customerSnapshot: customerSnapshotSchema,
@@ -240,6 +249,8 @@ export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;
 export type DocumentLineItemInput = z.infer<typeof documentLineItemInputSchema>;
 export type CreateQuoteInput = z.infer<typeof createQuoteSchema>;
 export type UpdateQuoteInput = z.infer<typeof updateQuoteSchema>;
+export type AcceptQuoteInput = z.input<typeof acceptQuoteSchema>;
+export type DeclineQuoteInput = z.input<typeof declineQuoteSchema>;
 export type CreateBillInput = z.infer<typeof createBillSchema>;
 export type UpdateBillInput = z.infer<typeof updateBillSchema>;
 export type RecordPaymentInput = z.infer<typeof recordPaymentSchema>;

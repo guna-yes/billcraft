@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import {
+  acceptQuoteSchema,
   adjustStockSchema,
   BillcraftError,
   buildUpiUri,
@@ -9,6 +10,7 @@ import {
   createCustomerSchema,
   createItemSchema,
   createQuoteSchema,
+  declineQuoteSchema,
   finalizeBillSchema,
   recordPaymentSchema,
   updateBillSchema,
@@ -19,6 +21,7 @@ import {
   updateQuoteSchema,
   type BillcraftRepository,
   type BillStatus,
+  type InventoryConfig,
   type QuoteStatus,
 } from '@guna-yes/billcraft-core';
 import type { z } from 'zod';
@@ -49,10 +52,22 @@ export type RepoResolver<E extends { Bindings: object } = { Bindings: object }> 
   | BillcraftRepository
   | ((c: Context<E>) => BillcraftRepository);
 
+export interface BillcraftAppOptions<
+  E extends { Bindings: object } = { Bindings: object },
+> {
+  /** Base URL that serves the customer pages (`/q/:token`, `/b/:token`), if the host has them. */
+  customerPageUrl?: (c: Context<E>) => string;
+}
+
 export function createBillcraftApp<
   E extends { Bindings: object } = { Bindings: object },
->(repoOrResolver: RepoResolver<E>): Hono<E> {
+>(repoOrResolver: RepoResolver<E>, options: BillcraftAppOptions<E> = {}): Hono<E> {
   const app = new Hono<E>();
+
+  const withPageUrl = (c: Context<E>, config: InventoryConfig): InventoryConfig =>
+    options.customerPageUrl
+      ? { ...config, customerPageUrl: options.customerPageUrl(c) }
+      : config;
 
   const getRepo = (c: Context<E>): BillcraftRepository =>
     typeof repoOrResolver === 'function' ? repoOrResolver(c) : repoOrResolver;
@@ -87,13 +102,13 @@ export function createBillcraftApp<
   // ── Config ──────────────────────────────────────────────────────────
   app.get('/config', async (c) => {
     const config = await getRepo(c).getConfig();
-    return c.json(config);
+    return c.json(withPageUrl(c, config));
   });
 
   app.put('/config', async (c) => {
     const input = await parseJsonBody(c, updateConfigSchema);
     const config = await getRepo(c).updateConfig(input);
-    return c.json(config);
+    return c.json(withPageUrl(c, config));
   });
 
   // ── Categories ──────────────────────────────────────────────────────
@@ -226,6 +241,11 @@ export function createBillcraftApp<
     return c.json(quote, 201);
   });
 
+  app.post('/quotes/:id/send', async (c) => {
+    const quote = await getRepo(c).markQuoteSent(c.req.param('id'));
+    return c.json(quote);
+  });
+
   app.post('/quotes/:id/payments', async (c) => {
     const input = await parseJsonBody(c, recordPaymentSchema);
     const payment = await getRepo(c).recordQuotePayment(
@@ -349,7 +369,19 @@ export function createBillcraftApp<
 
   app.post('/public/quotes/:token/accept', async (c) => {
     const { lowStockWarnings: _hiddenStock, ...publicQuote } =
-      await getRepo(c).acceptQuoteByToken(c.req.param('token'));
+      await getRepo(c).acceptQuoteByToken(
+        c.req.param('token'),
+        await parseJsonBody(c, acceptQuoteSchema),
+      );
+    return c.json(publicQuote);
+  });
+
+  app.post('/public/quotes/:token/decline', async (c) => {
+    const { lowStockWarnings: _hiddenStock, ...publicQuote } =
+      await getRepo(c).declineQuoteByToken(
+        c.req.param('token'),
+        await parseJsonBody(c, declineQuoteSchema),
+      );
     return c.json(publicQuote);
   });
 

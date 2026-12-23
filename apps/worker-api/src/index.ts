@@ -2,10 +2,13 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { D1BillcraftRepository } from '@guna-yes/billcraft-adapter-d1';
 import { createBillcraftApp } from '@guna-yes/billcraft-backend';
+import { registerCustomerPages } from './customer-page.js';
 
 export interface Env {
   DB: D1Database;
   API_KEY?: string;
+  /** Address customers see in links, e.g. a custom domain. Defaults to this Worker's own address. */
+  CUSTOMER_PAGE_URL?: string;
 }
 
 const root = new Hono<{ Bindings: Env }>();
@@ -19,7 +22,9 @@ root.use(
   }),
 );
 
-// Optional API key / Bearer token auth for admin routes (/health and /public/* remain open)
+const PUBLIC_PREFIXES = ['/public/', '/q/', '/b/', '/customer-assets/'];
+
+// Optional API key / Bearer token auth for admin routes (/health and customer pages remain open)
 root.use('*', async (c, next) => {
   const configuredKey = c.env.API_KEY;
   if (!configuredKey) {
@@ -27,7 +32,7 @@ root.use('*', async (c, next) => {
   }
 
   const path = c.req.path;
-  if (path === '/health' || path.startsWith('/public/')) {
+  if (path === '/health' || PUBLIC_PREFIXES.some((p) => path.startsWith(p))) {
     return next();
   }
 
@@ -54,7 +59,13 @@ root.use('*', async (c, next) => {
 
 const billcraftApp = createBillcraftApp<{ Bindings: Env }>(
   (c) => new D1BillcraftRepository(c.env.DB),
+  {
+    customerPageUrl: (c) =>
+      c.env.CUSTOMER_PAGE_URL?.trim() || new URL(c.req.url).origin,
+  },
 );
+
+registerCustomerPages(root, (env) => new D1BillcraftRepository(env.DB));
 
 root.route('/', billcraftApp);
 

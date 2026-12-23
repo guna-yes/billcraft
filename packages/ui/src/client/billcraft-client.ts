@@ -1,4 +1,5 @@
 import type {
+  AcceptQuoteInput,
   AdjustStockInput,
   Bill,
   BillWithDetails,
@@ -11,6 +12,7 @@ import type {
   Customer,
   CustomerLedger,
   DashboardSummary,
+  DeclineQuoteInput,
   FinalizeBillInput,
   InventoryConfig,
   Item,
@@ -248,6 +250,9 @@ export class BillcraftClient {
   duplicateQuote(id: string): Promise<QuoteWithDetails> {
     return this.request(`/quotes/${id}/duplicate`, { method: 'POST' });
   }
+  markQuoteSent(id: string): Promise<QuoteWithDetails> {
+    return this.request(`/quotes/${id}/send`, { method: 'POST' });
+  }
   recordQuotePayment(id: string, input: RecordPaymentInput): Promise<Payment> {
     return this.request(`/quotes/${id}/payments`, {
       method: 'POST',
@@ -311,9 +316,23 @@ export class BillcraftClient {
   getPublicQuote(token: string): Promise<PublicQuoteResponse> {
     return this.request(`/public/quotes/${token}`, { skipAuth: true });
   }
-  acceptPublicQuote(token: string): Promise<QuoteWithDetails> {
+  acceptPublicQuote(
+    token: string,
+    input: AcceptQuoteInput,
+  ): Promise<QuoteWithDetails> {
     return this.request(`/public/quotes/${token}/accept`, {
       method: 'POST',
+      body: input,
+      skipAuth: true,
+    });
+  }
+  declinePublicQuote(
+    token: string,
+    input: DeclineQuoteInput,
+  ): Promise<QuoteWithDetails> {
+    return this.request(`/public/quotes/${token}/decline`, {
+      method: 'POST',
+      body: input,
       skipAuth: true,
     });
   }

@@ -6,7 +6,7 @@ import {
   linesFromDocument,
   linesToInput,
 } from '../components/editor-state.js';
-import { statusLabel } from '../components/status-label.js';
+import { customerStatusLabel, statusLabel } from '../components/status-label.js';
 
 const stored: DocumentLineItem = {
   id: 'l1',
@@ -84,5 +84,12 @@ describe('document editor state', () => {
     expect(statusLabel('void')).toBe('discarded');
     expect(statusLabel('partially_paid')).toBe('partially paid');
     expect(statusLabel('draft')).toBe('draft');
+    expect(statusLabel('sent')).toBe('waiting for reply');
+    expect(statusLabel('rejected')).toBe('declined');
+    // Customers never see internal words such as "draft" or "sent" on their quote
+    expect(customerStatusLabel('quote', 'draft')).toBe('open');
+    expect(customerStatusLabel('quote', 'sent')).toBe('open');
+    expect(customerStatusLabel('bill', 'draft')).toBe('draft');
+    expect(customerStatusLabel('bill', 'finalized')).toBe('unpaid');
   });
 });

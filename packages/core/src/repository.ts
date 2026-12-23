@@ -1,10 +1,12 @@
 import type {
+  AcceptQuoteInput,
   AdjustStockInput,
   CreateBillInput,
   CreateCategoryInput,
   CreateCustomerInput,
   CreateItemInput,
   CreateQuoteInput,
+  DeclineQuoteInput,
   FinalizeBillInput,
   RecordPaymentInput,
   UpdateBillInput,
@@ -109,7 +111,16 @@ export interface BillcraftRepository {
   updateQuote(id: string, input: UpdateQuoteInput): Promise<QuoteWithDetails>;
   deleteQuote(id: string): Promise<void>;
   duplicateQuote(id: string): Promise<QuoteWithDetails>;
-  acceptQuoteByToken(shareToken: string): Promise<QuoteWithDetails>;
+  /** Move a draft to `sent`. Any other status is left as it is. */
+  markQuoteSent(id: string): Promise<QuoteWithDetails>;
+  acceptQuoteByToken(
+    shareToken: string,
+    input: AcceptQuoteInput,
+  ): Promise<QuoteWithDetails>;
+  declineQuoteByToken(
+    shareToken: string,
+    input: DeclineQuoteInput,
+  ): Promise<QuoteWithDetails>;
   recordQuotePayment(
     quoteId: string,
     input: RecordPaymentInput,

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import type { SQLInputValue } from 'node:sqlite';
@@ -16,19 +16,10 @@ const require = createRequire(import.meta.url);
 const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const migrationSql = [
-  '0001_init.sql',
-  '0002_layout_config.sql',
-  '0003_separate_terms.sql',
-  '0004_document_discounts.sql',
-  '0005_owner_signature.sql',
-]
-  .map((file) =>
-    readFileSync(
-      resolve(__dirname, `../../../adapter-d1/migrations/${file}`),
-      'utf8',
-    ),
-  )
+const migrationsDir = resolve(__dirname, '../../../adapter-d1/migrations');
+const migrationSql = readdirSync(migrationsDir)
+  .sort()
+  .map((file) => readFileSync(resolve(migrationsDir, file), 'utf8'))
   .join('\n');
 
 function createSqliteD1Shim(): D1DatabaseLike {
@@ -443,7 +434,7 @@ describe('Billcraft APIs — Money Operations & Edge Cases', () => {
     const pubPartial = await req(`/public/bills/${fin.data.shareToken}`);
     expect(pubPartial.status).toBe(200);
     expect(pubPartial.data.upiUri).toContain('am=1500.00');
-    expect(pubPartial.data.upiUri).toContain('pa=craft%40upi');
+    expect(pubPartial.data.upiUri).toContain('pa=craft@upi');
 
     // Pay remaining 1500 -> balanceDue becomes 0 -> upiUri becomes null
     await req(`/bills/${bill.data.id}/payments`, {
@@ -703,14 +694,22 @@ describe('Billcraft APIs — Money Operations & Edge Cases', () => {
       validUntil: today,
       items: [line(5, 100, item.id)],
     });
-    const ok = await post(`/public/quotes/${q.shareToken}/accept`);
+    const ok = await post(`/public/quotes/${q.shareToken}/accept`, {
+      name: 'Ravi',
+      version: q.updatedAt,
+    });
     expect(ok.status).toBe(200);
     expect(ok.data.status).toBe('accepted');
     expect(ok.data).not.toHaveProperty('lowStockWarnings');
 
     const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     const old = await newQuote(100, { validUntil: yesterday });
-    expect((await post(`/public/quotes/${old.shareToken}/accept`)).status).toBe(409);
+    const late = await post(`/public/quotes/${old.shareToken}/accept`, {
+      name: 'Ravi',
+      version: old.updatedAt,
+    });
+    expect(late.status).toBe(409);
+    expect(late.data.error.code).toBe('QUOTE_EXPIRED');
   });
 
   it('restores fractional stock exactly and reports duplicate codes as a conflict', async () => {

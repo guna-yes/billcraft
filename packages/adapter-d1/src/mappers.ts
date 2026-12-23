@@ -4,6 +4,7 @@ import type {
   Category,
   CustomFieldDefinition,
   Customer,
+  CustomerResponse,
   CustomerSnapshot,
   DocumentDiscount,
   DocumentLayoutConfig,
@@ -180,6 +181,11 @@ export function mapQuoteRow(row: Record<string, unknown>): Quote {
     totalAmount: Number(row.total_amount ?? 0),
     shareToken: String(row.share_token),
     issuedAt: String(row.issued_at),
+    customerResponse: parseJson<CustomerResponse | null>(
+      row.customer_response_json as string,
+      null,
+    ),
+    revisedAfterResponse: Number(row.revised_after_response ?? 0) === 1,
     validUntil: row.valid_until ? String(row.valid_until) : null,
     notes: String(row.notes ?? ''),
     customFields: parseJson<Record<string, unknown>>(

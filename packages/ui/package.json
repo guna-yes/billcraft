@@ -21,15 +21,23 @@
     "./client": {
       "types": "./dist/client/billcraft-client.d.ts",
       "import": "./dist/billcraft-client.js"
+    },
+    "./customer-page": {
+      "types": "./dist/customer-page.d.ts",
+      "import": "./dist/customer-page.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "FONT-LICENSES.txt"
   ],
   "scripts": {
     "dev": "vite",
     "prod": "BILLCRAFT_INSTANCE=crk-homes vite",
-    "build": "tsc -p tsconfig.json --emitDeclarationOnly && vite build --config vite.lib.config.ts",
+    "build": "tsc -p tsconfig.json --emitDeclarationOnly && vite build --config vite.lib.config.ts && npm run build:page",
+    "build:local": "tsc -p tsconfig.json --emitDeclarationOnly && vite build --config vite.lib.config.ts --mode linked --logLevel warn",
+    "watch": "vite build --watch --config vite.lib.config.ts --mode linked --logLevel warn",
+    "build:page": "vite build --config vite.page.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import type { SQLInputValue } from 'node:sqlite';
@@ -16,19 +16,10 @@ const require = createRequire(import.meta.url);
 const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const migrationSql = [
-  '0001_init.sql',
-  '0002_layout_config.sql',
-  '0003_separate_terms.sql',
-  '0004_document_discounts.sql',
-  '0005_owner_signature.sql',
-]
-  .map((file) =>
-    readFileSync(
-      resolve(__dirname, `../../../adapter-d1/migrations/${file}`),
-      'utf8',
-    ),
-  )
+const migrationsDir = resolve(__dirname, '../../../adapter-d1/migrations');
+const migrationSql = readdirSync(migrationsDir)
+  .sort()
+  .map((file) => readFileSync(resolve(migrationsDir, file), 'utf8'))
   .join('\n');
 
 function createSqliteD1Shim(): D1DatabaseLike {

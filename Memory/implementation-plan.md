@@ -57,7 +57,7 @@ All money values use standard decimal numbers (`REAL`, rounded to 2 decimal plac
    * Creating/editing a Quote does **not** deduct stock (returns a live low-stock warning only if `track_stock = 1` and `qty > stock_qty`).
    * **All fields editable by admin** (item names, prices, taxes, quantities, custom attributes, discounts, customer info, dates, notes).
    * **1-Click Clone (`POST /quotes/:id/duplicate`):** Copies a quote into a new `draft` for fast revisions.
-   * **Shareable Link (`GET /public/quotes/:token`):** Customer views the quote on mobile and can tap **Accept Quote** (`POST /public/quotes/:token/accept`).
+   * **Shareable Link (`GET /public/quotes/:token`):** Customer opens `/q/:token` on mobile, downloads the PDF, and can **Accept** (`POST /public/quotes/:token/accept`, body `{ name, version }`) or **Decline** (`POST /public/quotes/:token/decline`, body `{ name?, reason?, version }`).
    * **Token / Advance Payments (`POST /quotes/:id/payments`):** Records token amounts with `amount` (mandatory) + optional `payment_method`, `transaction_ref`, `notes`, and `paid_at`. Quote view/PDF shows `Total`, `Token Paid`, and `Balance Due` (with UPI QR pre-filled for the remaining balance).
 4. **Quote → Bill Conversion (`POST /quotes/:id/convert`):**
    * Allowed when Quote is `draft | sent | accepted`.
@@ -89,10 +89,11 @@ All money values use standard decimal numbers (`REAL`, rounded to 2 decimal plac
 * **Categories:** `GET /categories`, `POST /categories`, `PATCH /categories/:id`, `DELETE /categories/:id`
 * **Items:** `GET /items` *(paginated + `search`, `categoryId`, `activeOnly`)*, `POST /items`, `PATCH /items/:id`, `POST /items/:id/adjust-stock`, `GET /items/:id/movements`
 * **Customers:** `GET /customers` *(paginated + `search`)*, `POST /customers`, `PATCH /customers/:id`, `GET /customers/:id/ledger`
-* **Quotes:** `GET /quotes` *(paginated + `search`, `status`, `from`, `to`)*, `GET /quotes/:id`, `POST /quotes`, `PATCH /quotes/:id`, `DELETE /quotes/:id`, `POST /quotes/:id/duplicate`, `POST /quotes/:id/payments`, `POST /quotes/:id/convert`
+* **Quotes:** `GET /quotes` *(paginated + `search`, `status`, `from`, `to`)*, `GET /quotes/:id`, `POST /quotes`, `PATCH /quotes/:id`, `DELETE /quotes/:id`, `POST /quotes/:id/duplicate`, `POST /quotes/:id/send`, `POST /quotes/:id/payments`, `POST /quotes/:id/convert`
 * **Bills:** `GET /bills` *(paginated + `search`, `status`, `from`, `to`)*, `GET /bills/:id`, `POST /bills`, `PATCH /bills/:id`, `POST /bills/:id/finalize`, `POST /bills/:id/payments`, `POST /bills/:id/void`
 * **Summary:** `GET /summary?from=&to=`
-* **Public Share:** `GET /public/quotes/:token`, `POST /public/quotes/:token/accept`, `GET /public/bills/:token`
+* **Public Share:** `GET /public/quotes/:token`, `POST /public/quotes/:token/accept`, `POST /public/quotes/:token/decline`, `GET /public/bills/:token`
+* **Customer Pages (`apps/worker-api` only):** `GET /q/:token`, `GET /b/:token`, `GET /customer-assets/:file`
 
 ---
 

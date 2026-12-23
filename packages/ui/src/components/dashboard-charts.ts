@@ -1,4 +1,5 @@
 import { html, svg } from 'lit';
+import { formatCurrency } from '@guna-yes/billcraft-core';
 
 export interface PieSegment {
   label: string;
@@ -172,7 +173,7 @@ export function renderMonthlyBarChart(
                   rx="3"
                   fill="#2563eb"
                 >
-                  <title>${month} Billed: ${currency} ${val.billed.toFixed(2)}</title>
+                  <title>${month} Billed: ${formatCurrency(val.billed, currency)}</title>
                 </rect>
                 <rect
                   x=${x + 21}
@@ -182,7 +183,7 @@ export function renderMonthlyBarChart(
                   rx="3"
                   fill="#16a34a"
                 >
-                  <title>${month} Collected: ${currency} ${val.collected.toFixed(2)}</title>
+                  <title>${month} Collected: ${formatCurrency(val.collected, currency)}</title>
                 </rect>
                 <text
                   x=${x + 19}

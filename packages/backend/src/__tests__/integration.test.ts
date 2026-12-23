@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import type { SQLInputValue } from 'node:sqlite';
@@ -16,28 +16,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createBillcraftApp } from '../app.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const migrationSql = [
-  readFileSync(
-    resolve(__dirname, '../../../adapter-d1/migrations/0001_init.sql'),
-    'utf8',
-  ),
-  readFileSync(
-    resolve(__dirname, '../../../adapter-d1/migrations/0002_layout_config.sql'),
-    'utf8',
-  ),
-  readFileSync(
-    resolve(__dirname, '../../../adapter-d1/migrations/0003_separate_terms.sql'),
-    'utf8',
-  ),
-  readFileSync(
-    resolve(__dirname, '../../../adapter-d1/migrations/0004_document_discounts.sql'),
-    'utf8',
-  ),
-  readFileSync(
-    resolve(__dirname, '../../../adapter-d1/migrations/0005_owner_signature.sql'),
-    'utf8',
-  ),
-].join('\n');
+const migrationsDir = resolve(__dirname, '../../../adapter-d1/migrations');
+const migrationSql = readdirSync(migrationsDir)
+  .sort()
+  .map((file) => readFileSync(resolve(migrationsDir, file), 'utf8'))
+  .join('\n');
 
 /**
  * Lightweight in-memory SQLite shim implementing D1DatabaseLike for tests.
@@ -254,7 +237,7 @@ describe('Billcraft backend + D1 integration', () => {
 
     const acceptRes = await req(
       `/public/quotes/${quoteRes.data.shareToken}/accept`,
-      { method: 'POST' },
+      { method: 'POST', body: { name: 'Ravi', version: pubQuoteRes.data.quote.updatedAt } },
     );
     expect(acceptRes.status).toBe(200);
     expect(acceptRes.data.status).toBe('accepted');
@@ -625,7 +608,7 @@ describe('Billcraft backend + D1 integration', () => {
 
     const acceptExpired = await req(
       `/public/quotes/${expiredQuote.data.shareToken}/accept`,
-      { method: 'POST' },
+      { method: 'POST', body: { name: 'Late', version: pubExpired.data.quote.updatedAt } },
     );
     expect(acceptExpired.status).toBe(409);
     expect(acceptExpired.data.error.code).toBe('QUOTE_EXPIRED');

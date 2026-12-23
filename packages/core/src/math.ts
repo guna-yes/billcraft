@@ -206,5 +206,7 @@ export function buildUpiUri(params: {
   if (params.note) {
     query.set('tn', params.note);
   }
-  return `upi://pay?${query.toString()}`;
+  // Payment apps expect %20 for spaces (some show a "+" as typed) and a plain "@" in the UPI ID
+  const encoded = query.toString().replace(/\+/g, '%20').replace(/%40/g, '@');
+  return `upi://pay?${encoded}`;
 }

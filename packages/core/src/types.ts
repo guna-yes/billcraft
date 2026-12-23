@@ -41,7 +41,20 @@ export interface BankDetails {
   branch?: string;
 }
 
-export type DocumentLayoutTemplate = 'classic' | 'modern' | 'compact';
+/** Quote and bill layouts. Saved in client databases, so never rename or remove one. */
+export const DOCUMENT_LAYOUT_TEMPLATES = [
+  'classic',
+  'modern',
+  'compact',
+  'elegant',
+  'bold',
+  'minimal',
+  'sidebar',
+  'traditional',
+  'letterhead',
+] as const;
+
+export type DocumentLayoutTemplate = (typeof DOCUMENT_LAYOUT_TEMPLATES)[number];
 
 export interface DocumentLayoutConfig {
   quoteTemplate: DocumentLayoutTemplate;
@@ -80,6 +93,8 @@ export interface InventoryConfig {
   quoteTermsAndConditions: string;
   billTermsAndConditions: string;
   layoutConfig: DocumentLayoutConfig;
+  /** Where customer pages are served. Set by the host Worker, never stored. */
+  customerPageUrl?: string;
   updatedAt: string;
 }
 
@@ -167,6 +182,17 @@ export interface DocumentDiscount {
   amount: number;
 }
 
+/** What the customer answered on the shared quote page. */
+export interface CustomerResponse {
+  type: 'accepted' | 'declined';
+  name: string;
+  /** Optional reason given when declining. */
+  reason: string;
+  respondedAt: string;
+  /** Total the customer was looking at when they answered. */
+  totalAmount: number;
+}
+
 export interface Quote {
   id: string;
   quoteNumber: string;
@@ -179,6 +205,9 @@ export interface Quote {
   taxAmount: number;
   totalAmount: number;
   shareToken: string;
+  customerResponse: CustomerResponse | null;
+  /** True when the price or items changed after the customer answered. */
+  revisedAfterResponse: boolean;
   issuedAt: string;
   validUntil: string | null;
   notes: string;

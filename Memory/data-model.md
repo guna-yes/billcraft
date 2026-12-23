@@ -32,7 +32,7 @@ Stores admin-configurable rules, branding, custom item fields, terms, and paymen
 | `terms_and_conditions` | `TEXT` | `DEFAULT ''` | Default/fallback Terms & conditions. |
 | `quote_terms_and_conditions` | `TEXT` | `NOT NULL DEFAULT ''` | Terms & conditions printed on Quotes and Quote PDFs. |
 | `bill_terms_and_conditions` | `TEXT` | `NOT NULL DEFAULT ''` | Terms & conditions printed on Bills and Bill PDFs. |
-| `layout_config_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON layout settings: `{ quoteTemplate, billTemplate, accentColor, showLogo, showTaxColumn, showUpiQr, showBankDetails, showPaymentHistory }`. |
+| `layout_config_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON layout settings: `{ quoteTemplate, billTemplate, accentColor, showLogo, showTaxColumn, showUpiQr, showBankDetails, showPaymentHistory, showSignature }`. Template values are listed in `DOCUMENT_LAYOUT_TEMPLATES`; never rename or remove one, because client databases store them. |
 | `updated_at` | `TEXT` | `NOT NULL` | ISO-8601 timestamp of last config update. |
 
 ---
@@ -111,6 +111,8 @@ All fields are editable by the admin. Quotes do **not** deduct stock.
 | `tax_amount` | `REAL` | `NOT NULL DEFAULT 0` | Total computed tax amount. |
 | `total_amount` | `REAL` | `NOT NULL DEFAULT 0` | Final quote total (`subtotal - discount_amount + tax_amount`). |
 | `share_token` | `TEXT` | `NOT NULL UNIQUE` | Unguessable token for public share/accept URL. |
+| `customer_response_json` | `TEXT` | `DEFAULT NULL` | Latest customer answer: `{ type: 'accepted' \| 'declined', name, reason, respondedAt, totalAmount }`. Added in `0006`. |
+| `revised_after_response` | `INTEGER` | `NOT NULL DEFAULT 0` | `1` = price or items changed after the customer answered, so they must answer again. Added in `0006`. |
 | `issued_at` | `TEXT` | `NOT NULL` | Editable quote date (ISO-8601). |
 | `valid_until` | `TEXT` | `DEFAULT NULL` | Optional expiry date (ISO-8601). |
 | `notes` | `TEXT` | `DEFAULT ''` | Customer-visible notes. |

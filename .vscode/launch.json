@@ -52,6 +52,28 @@
       }
     },
     {
+      "name": "crk-admin: DEV (local billcraft)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev:admin"
+      ],
+      "console": "integratedTerminal",
+      "autoAttachChildProcesses": false,
+      // Lets the script put the published package back when you press Stop
+      "killBehavior": "polite",
+      "serverReadyAction": {
+        "action": "debugWithChrome",
+        "pattern": "Local",
+        "uriFormat": "http://127.0.0.1:5173/",
+        "webRoot": "${workspaceFolder}",
+        "killOnServerStop": true
+      }
+    },
+    {
       "name": "billcraft UI: PROD (live data)",
       "type": "node",
       "request": "launch",

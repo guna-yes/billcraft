@@ -90,6 +90,14 @@ export const billcraftStyles = css`
     max-width: 100%;
   }
 
+  .grid-4 {
+    margin-bottom: 16px;
+  }
+
+  .grid-4 > .card {
+    margin-bottom: 0;
+  }
+
   .kpi-card {
     cursor: pointer;
     transition: border-color 0.15s, box-shadow 0.15s;
@@ -173,6 +181,34 @@ export const billcraftStyles = css`
     background: var(--bc-primary);
     border-color: var(--bc-primary);
     color: #fff;
+  }
+
+  a.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+  }
+
+  .btn.primary {
+    background: var(--bc-primary);
+    border-color: var(--bc-primary);
+    color: #fff;
+  }
+
+  button.whatsapp {
+    background: #0b7a4b;
+    border-color: #0b7a4b;
+    color: #fff;
+  }
+
+  button.whatsapp:hover {
+    background: #096340;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--bc-primary);
+    outline-offset: 2px;
   }
 
   button.primary:hover {
@@ -273,6 +309,15 @@ export const billcraftStyles = css`
 
   .num {
     text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  table.clickable tbody tr {
+    cursor: pointer;
+  }
+
+  table.clickable tbody tr:hover {
+    background: var(--bc-bg);
   }
 
   .badge {
@@ -304,6 +349,10 @@ export const billcraftStyles = css`
   .badge.finalized {
     background: #dbeafe;
     color: #1e40af;
+  }
+  .badge.expired {
+    background: #ffedd5;
+    color: #9a3412;
   }
   .badge.void,
   .badge.rejected {
@@ -343,50 +392,190 @@ export const billcraftStyles = css`
 
   .pagination-bar {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-top: 12px;
-    padding-top: 12px;
-    border-top: 1px solid var(--bc-border);
-  }
-
-  .pagination-meta {
-    font-size: 0.82rem;
-    color: var(--bc-muted);
-  }
-
-  .pagination-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+    justify-content: flex-end;
     gap: 8px;
+    margin-top: 12px;
   }
 
-  .pagination-controls {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .pagination-page {
-    font-size: 0.82rem;
-    font-weight: 500;
-    color: var(--bc-text);
-    padding: 0 4px;
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
     white-space: nowrap;
   }
 
-  .pagination-select {
-    width: auto;
-    padding: 6px 8px;
-    font-size: 0.82rem;
+  .filters {
+    display: grid;
+    grid-template-columns: 2fr 1.3fr 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 12px;
   }
 
-  .pagination-btn {
-    padding: 6px 10px;
-    font-size: 0.82rem;
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 36px 16px;
+    color: var(--bc-muted);
+    font-size: 0.9rem;
+    text-align: center;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 14px 0;
+  }
+
+  .prompt {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px;
+    margin-bottom: 14px;
+    padding: 12px;
+    border: 1px solid var(--bc-border);
+    border-radius: 8px;
+    background: var(--bc-bg);
+  }
+
+  .prompt .field {
+    flex: 1 1 220px;
+    max-width: 320px;
+  }
+
+  button.back {
+    border: none;
+    background: none;
+    padding: 4px 0;
+    margin-bottom: 8px;
+    color: var(--bc-muted);
+  }
+
+  button.back:hover {
+    color: var(--bc-text);
+  }
+
+  button.nudge.ok {
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+    color: #166534;
+  }
+
+  button.nudge.warn {
+    background: #fffbeb;
+    border-color: #fde68a;
+    color: #92400e;
+  }
+
+  .totals {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: end;
+    gap: 5px 20px;
+    margin: 14px 8px 0;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .totals dt {
+    color: var(--bc-muted);
+  }
+
+  .totals dd {
+    margin: 0;
+    text-align: right;
+  }
+
+  .totals .strong {
+    color: var(--bc-text);
+    font-size: 1rem;
+    font-weight: 700;
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%);
+    z-index: 110;
+    width: max-content;
+    max-width: calc(100vw - 32px);
+    box-sizing: border-box;
+    padding: 10px 16px;
+    border-radius: 8px;
+    background: #0f172a;
+    color: #fff;
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+  }
+
+  .toast[hidden] {
+    display: none;
+  }
+
+  .shell.customer {
+    max-width: 780px;
+  }
+
+  .shell.has-answer-bar {
+    padding-bottom: 96px;
+  }
+
+  .answer-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: var(--bc-surface);
+    border-top: 1px solid var(--bc-border);
+  }
+
+  .answer-bar button,
+  .pay-button {
+    min-height: 46px;
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
+
+  .answer-bar .danger-soft {
+    flex: 0 1 140px;
+  }
+
+  .answer-bar .success {
+    flex: 1 1 200px;
+    max-width: 360px;
+  }
+
+  .pay-button {
+    margin-top: 12px;
+  }
+
+  .dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 16px;
+  }
+
+  .touch-only {
+    display: none !important;
+  }
+
+  @media (pointer: coarse) {
+    .touch-only {
+      display: inline-flex !important;
+    }
   }
 
   .qr-box {
@@ -443,6 +632,83 @@ export const billcraftStyles = css`
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
   }
 
+  .layouts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 14px;
+  }
+
+  .layouts[hidden] {
+    display: none;
+  }
+
+  .layout {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    padding: 8px 8px 10px;
+    border: 2px solid var(--bc-border);
+    border-radius: 10px;
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+
+  .layout .muted {
+    font-size: 0.78rem;
+  }
+
+  .layout:hover {
+    border-color: var(--bc-muted);
+  }
+
+  .layout:has(input:checked) {
+    border-color: var(--bc-primary);
+    background: color-mix(in srgb, var(--bc-primary) 6%, transparent);
+  }
+
+  .layout:has(input:focus-visible) {
+    outline: 2px solid var(--bc-primary);
+    outline-offset: 2px;
+  }
+
+  /* An A4 page. The space is kept while the sample is being drawn */
+  .paper {
+    display: block;
+    aspect-ratio: 595 / 842;
+    overflow: hidden;
+    border: 1px solid var(--bc-border);
+    border-radius: 4px;
+    background: #fff;
+  }
+
+  .layout .paper {
+    margin-bottom: 8px;
+  }
+
+  .paper svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .modal-card .paper {
+    margin-top: 12px;
+  }
+
+  .preview-bar {
+    position: sticky;
+    top: -16px;
+    z-index: 1;
+    margin: -16px -16px 0;
+    padding: 12px 16px;
+    background: var(--bc-surface);
+    border-bottom: 1px solid var(--bc-border);
+  }
+
+  .modal-card.narrow {
+    max-width: 440px;
+  }
+
   @media (max-width: 640px) {
     .shell {
       padding: 8px;
@@ -479,13 +745,46 @@ export const billcraftStyles = css`
     }
 
     .pagination-bar {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 8px;
+      justify-content: space-between;
     }
 
-    .pagination-actions {
-      justify-content: space-between;
+    .pagination-bar button {
+      flex: 1;
+    }
+
+    /* Comfortable to tap, and 16px stops iPhones zooming into fields */
+    button,
+    .btn {
+      min-height: 42px;
+    }
+
+    input:not([type='checkbox']),
+    select,
+    textarea {
+      min-height: 42px;
+      font-size: 16px;
+    }
+
+    .grid-2.dates {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .filters {
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .layouts {
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .filters .field:nth-child(-n + 2) {
+      grid-column: 1 / -1;
+    }
+
+    .actions .whatsapp {
+      flex: 1 1 100%;
     }
 
     .editor-line-card {
@@ -532,7 +831,31 @@ export const billcraftStyles = css`
       padding-top: 8px;
     }
 
-    table.r-table td::before {
+    table.r-table td.cell-title {
+      justify-content: flex-start;
+      text-align: left;
+      font-weight: 600;
+      font-size: 0.92rem;
+    }
+
+    table.r-table td.cell-title .muted {
+      font-weight: 400;
+    }
+
+    /* The whole card opens on tap, so the button only takes up space */
+    table.clickable td.cell-action {
+      display: none;
+    }
+
+    table.r-table td:not([data-label])::before {
+      content: none;
+    }
+
+    table.r-table td:empty {
+      display: none;
+    }
+
+    table.r-table td[data-label]::before {
       content: attr(data-label);
       font-weight: 600;
       color: var(--bc-muted);

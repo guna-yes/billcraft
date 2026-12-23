@@ -3,6 +3,7 @@ import {
   calculateDocumentTotals,
   canAcceptQuote,
   canConvertQuote,
+  canDeclineQuote,
   canDeleteQuote,
   canEditBill,
   canEditQuote,
@@ -11,9 +12,11 @@ import {
   canVoidBill,
   computePaymentBreakdown,
   formatDocNumber,
+  quoteTermsChanged,
   resolveBillStatusAfterPayment,
   resolveDiscounts,
   roundMoney,
+  type AcceptQuoteInput,
   type AdjustStockInput,
   type Bill,
   type BillcraftRepository,
@@ -26,7 +29,9 @@ import {
   type CreateQuoteInput,
   type Customer,
   type CustomerLedger,
+  type CustomerResponse,
   type DashboardSummary,
+  type DeclineQuoteInput,
   type DocumentDiscount,
   type DocumentLineItem,
   type DocumentLineItemInput,
@@ -1043,14 +1048,32 @@ export class D1BillcraftRepository implements BillcraftRepository {
       current.paymentBreakdown.totalPaid,
     );
     const now = nowIso();
+    const termsChanged = quoteTermsChanged(current, {
+      ...totals,
+      items: linesInput.map((l) => ({ ...l, unitPrice: roundMoney(l.unitPrice) })),
+    })
+      ? 1
+      : 0;
+    const explicitStatus = input.status ?? null;
 
+    // A new price or item needs a new answer from the customer. Decided inside the
+    // UPDATE so an answer that arrives while the admin is editing is not lost.
     const stmts: D1PreparedStatementLike[] = [
       this.db
         .prepare(
           `UPDATE quotes SET
             customer_id = ?,
             customer_snapshot_json = ?,
-            status = ?,
+            status = CASE
+              WHEN ? = 1 AND status = 'accepted' AND COALESCE(?, 'accepted') = 'accepted' THEN 'sent'
+              WHEN ? IS NOT NULL THEN ?
+              WHEN ? = 1 AND status = 'rejected' THEN 'sent'
+              ELSE status
+            END,
+            revised_after_response = CASE
+              WHEN ? = 1 AND (customer_response_json IS NOT NULL OR status = 'accepted') THEN 1
+              ELSE revised_after_response
+            END,
             discount_amount = ?,
             discounts_json = ?,
             subtotal = ?,
@@ -1066,7 +1089,12 @@ export class D1BillcraftRepository implements BillcraftRepository {
         .bind(
           input.customerId !== undefined ? input.customerId : current.customerId,
           JSON.stringify(input.customerSnapshot ?? current.customerSnapshot),
-          input.status ?? current.status,
+          termsChanged,
+          explicitStatus,
+          explicitStatus,
+          explicitStatus,
+          termsChanged,
+          termsChanged,
           totals.discountAmount,
           JSON.stringify(discounts),
           totals.subtotal,
@@ -1180,29 +1208,97 @@ export class D1BillcraftRepository implements BillcraftRepository {
     });
   }
 
-  async acceptQuoteByToken(shareToken: string): Promise<QuoteWithDetails> {
+  async markQuoteSent(id: string): Promise<QuoteWithDetails> {
+    await this.db
+      .prepare(
+        "UPDATE quotes SET status = 'sent', updated_at = ? WHERE id = ? AND status = 'draft'",
+      )
+      .bind(nowIso(), id)
+      .run();
+    const quote = await this.getQuote(id);
+    if (!quote) throw new BillcraftError('NOT_FOUND', 'Quote not found', 404);
+    return quote;
+  }
+
+  async acceptQuoteByToken(
+    shareToken: string,
+    input: AcceptQuoteInput,
+  ): Promise<QuoteWithDetails> {
+    return this.recordCustomerResponse(shareToken, input.version, {
+      type: 'accepted',
+      name: input.name,
+      reason: '',
+    });
+  }
+
+  async declineQuoteByToken(
+    shareToken: string,
+    input: DeclineQuoteInput,
+  ): Promise<QuoteWithDetails> {
+    return this.recordCustomerResponse(shareToken, input.version, {
+      type: 'declined',
+      name: input.name ?? '',
+      reason: input.reason ?? '',
+    });
+  }
+
+  /** Save the customer's answer, but only for the exact version of the quote they were looking at. */
+  private async recordCustomerResponse(
+    shareToken: string,
+    version: string,
+    answer: Pick<CustomerResponse, 'type' | 'name' | 'reason'>,
+  ): Promise<QuoteWithDetails> {
     const quote = await this.getQuoteByToken(shareToken);
     if (!quote) {
       throw new BillcraftError('NOT_FOUND', 'Quote not found', 404);
     }
-    if (!canAcceptQuote(quote.status)) {
+    const accepting = answer.type === 'accepted';
+    const allowed = accepting
+      ? canAcceptQuote(quote.status)
+      : canDeclineQuote(quote.status);
+    if (!allowed) {
       throw new BillcraftError(
         'INVALID_STATE',
-        `Quote cannot be accepted in status '${quote.status}'`,
+        `Quote cannot be ${answer.type} in status '${quote.status}'`,
         409,
       );
     }
-    if (quote.validUntil && normalizeEndDate(quote.validUntil) < nowIso()) {
+    const now = nowIso();
+    if (quote.validUntil && normalizeEndDate(quote.validUntil) < now) {
       throw new BillcraftError(
         'QUOTE_EXPIRED',
-        'This quote has expired and can no longer be accepted',
+        `This quote has expired and can no longer be ${answer.type}`,
         409,
       );
     }
+
+    const response: CustomerResponse = {
+      ...answer,
+      respondedAt: now,
+      totalAmount: quote.totalAmount,
+    };
+    const responseJson = JSON.stringify(response);
+    // The WHERE clause makes this safe against an edit or a second answer landing first
     await this.db
-      .prepare("UPDATE quotes SET status = 'accepted', updated_at = ? WHERE id = ?")
-      .bind(nowIso(), quote.id)
+      .prepare(
+        `UPDATE quotes SET
+          status = ?, customer_response_json = ?, revised_after_response = 0, updated_at = ?
+        WHERE id = ? AND updated_at = ? AND status IN ('draft', 'sent')`,
+      )
+      .bind(accepting ? 'accepted' : 'rejected', responseJson, now, quote.id, version)
       .run();
+
+    const saved = await this.db
+      .prepare('SELECT customer_response_json FROM quotes WHERE id = ?')
+      .bind(quote.id)
+      .first();
+    if (saved?.customer_response_json !== responseJson) {
+      throw new BillcraftError(
+        'CONFLICT',
+        'This quote was just updated. Please check it again before you answer.',
+        409,
+      );
+    }
 
     const updated = await this.getQuote(quote.id);
     if (!updated) throw new BillcraftError('NOT_FOUND', 'Quote not found', 404);
@@ -1639,7 +1735,7 @@ export class D1BillcraftRepository implements BillcraftRepository {
     if (config.requirePaymentBeforeBill && totalPaidAfter <= 0) {
       throw new BillcraftError(
         'PAYMENT_REQUIRED',
-        'A payment or token advance (> 0) is required before finalizing this bill',
+        'Enter the amount received. A payment is needed before this bill can be issued.',
         422,
       );
     }
@@ -1880,7 +1976,10 @@ export class D1BillcraftRepository implements BillcraftRepository {
           .bind(id, bill.sourceQuoteId),
         this.db
           .prepare(
-            "UPDATE quotes SET status = 'accepted', updated_at = ? WHERE id = ? AND status = 'converted'",
+            `UPDATE quotes SET
+              status = CASE WHEN revised_after_response = 1 THEN 'sent' ELSE 'accepted' END,
+              updated_at = ?
+            WHERE id = ? AND status = 'converted'`,
           )
           .bind(now, bill.sourceQuoteId),
       );

@@ -143,7 +143,8 @@ describe('@billcraft/core math & helpers', () => {
       note: 'QT-0001',
     });
     expect(uri).toContain('upi://pay?');
-    expect(uri).toContain('pa=merchant%40upi');
+    expect(uri).toContain('pa=merchant@upi');
+    expect(uri).toContain('pn=Acme%20Store');
     expect(uri).toContain('am=1250.50');
     expect(uri).toContain('tn=QT-0001');
   });
